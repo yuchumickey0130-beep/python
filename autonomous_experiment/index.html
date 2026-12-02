@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>反復投資実験 開発版</title>
+<style>
+body{margin:0;background:#f6f7f8;color:#18212b;font:17px/1.7 system-ui,sans-serif}main{max-width:860px;margin:40px auto;padding:24px}h1{font-size:28px}h2{font-size:23px}section{background:white;padding:24px;margin:20px 0;border-radius:10px;border:1px solid #d9dfe4}input,select,button{font:inherit;padding:10px;margin:5px 0;max-width:100%;box-sizing:border-box}input[type=password],input[type=text]{width:100%}button{cursor:pointer;border:1px solid #758596;border-radius:6px;background:#fff}button.primary{background:#164f81;color:white}button:disabled{cursor:default;opacity:.55}.muted{color:#586774}.notice{padding:12px;background:#fff3d5;border-left:4px solid #c68e17}#error{color:#a31318;min-height:1.7em}.actions{display:flex;gap:20px;flex-wrap:wrap}.metric{font-size:25px;font-weight:600}table{border-collapse:collapse;width:100%;font-size:15px}th,td{border:1px solid #d9dfe4;padding:8px;text-align:left}.scroll{overflow:auto}#admin-panel[hidden],#participant[hidden],#entry[hidden]{display:none}
+</style>
+<main><h1>反復投資実験</h1><p class="muted">自動進行・保存機能の開発版です。正式な参加者実験への使用前に実施条件を確認します。</p>
+<div id="error" role="alert"></div>
+<section id="entry"><h2>参加する</h2><label>参加コード<input id="code" type="text" autocomplete="off"></label><button class="primary" id="join">参加画面へ</button><p>再読み込みした場合は、このブラウザに保存された参加情報から復帰します。</p></section>
+<section id="participant" hidden><div id="status"></div><div id="body"></div><p id="remaining" class="muted"></p></section>
+<details><summary>研究担当者の管理画面</summary><section>
+<label>管理者パスワード<input type="password" id="password" autocomplete="current-password"></label><button id="login">ログイン</button>
+<div id="admin-panel" hidden><h2>実験回を用意する</h2><label>モード <select id="mode"><option value="human">人間8名</option><option value="bot">動作確認 人間1名とBot7体</option></select></label><p><label><input type="checkbox" id="rt-feedback">判断時間の通知を表示する</label></p><p class="muted">Botは固定確率の動作確認用です。選択を勧める支援機能はまだ含みません。</p><button id="create">新しい参加コードを作る</button><p id="created"></p><h2>保存された実験回</h2><button id="reload">一覧を更新</button><div id="sessions" class="scroll"></div></div>
+</section></details></main>
+<script>
+let auth=JSON.parse(localStorage.getItem('repeat-investment-participant')||'null');
+let adminToken=sessionStorage.getItem('repeat-investment-admin')||'';
+let state=null, key='', shownAt=0, offset=0, busy=false;
+const $=s=>document.getElementById(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path,data=null,token=''){
+ const r=await fetch(path,{method:data?'POST':'GET',headers:{...(data?{'Content-Type':'application/json'}:{}),...(token?{'Authorization':'Bearer '+token}:{})},body:data?JSON.stringify(data):undefined});
+ const x=await r.json();if(!r.ok)throw Error(x.error||'通信を確認してください。');return x;
+}
+function error(e){$('error').textContent=e.message||String(e)}
+async function act(fn){try{$('error').textContent='';await fn()}catch(e){error(e)}}
+$('join').onclick=()=>act(async()=>{const code=$('code').value.trim().toUpperCase();let x=await api('/api/join',{code});auth={code,token:x.token};localStorage.setItem('repeat-investment-participant',JSON.stringify(auth));key='';await poll()});
+$('login').onclick=()=>act(async()=>{let x=await api('/api/admin/login',{password:$('password').value});$('password').value='';adminToken=x.token;sessionStorage.setItem('repeat-investment-admin',adminToken);$('admin-panel').hidden=false;await sessions()});
+$('create').onclick=()=>act(async()=>{let x=await api('/api/admin/create',{mode:$('mode').value,rt_feedback:$('rt-feedback').checked},adminToken);$('created').textContent='参加コード：'+x.code;await sessions()});
+$('reload').onclick=()=>act(sessions);
+async function sessions(){const rows=await api('/api/admin/sessions',null,adminToken);$('admin-panel').hidden=false;$('sessions').innerHTML='<table><tr><th>コード</th><th>モード</th><th>状態</th><th>記録数</th><th>取得</th></tr>'+rows.map(x=>`<tr><td>${esc(x.code)}</td><td>${esc(x.mode)}</td><td>${esc(x.phase)} G${x.game} T${x.turn}</td><td>${x.rows}</td><td><button data-export="${x.id}">CSV</button></td></tr>`).join('')+'</table>';
+ document.querySelectorAll('[data-export]').forEach(b=>b.onclick=()=>act(async()=>{const r=await fetch('/api/admin/export?id='+b.dataset.export,{headers:{Authorization:'Bearer '+adminToken}});if(!r.ok)throw Error('CSVを取得できませんでした。');const u=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=u;a.download='experiment_'+b.dataset.export+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}));}
+async function ready(){await api('/api/ready',{code:auth.code},auth.token);key='';await poll()}
+async function submit(choice){if(busy)return;busy=true;const snapshot={...state};const rt=(performance.now()-shownAt)/1000;document.querySelectorAll('[data-choice]').forEach(b=>b.disabled=true);try{let x=await api('/api/choice',{code:auth.code,stage:snapshot.stage,game:snapshot.game,turn:snapshot.turn,choice,rt},auth.token);if(!x.ok)throw Error('送信済み、または締切を過ぎています。');key='';await poll()}catch(e){error(e)}finally{busy=false}}
+async function confirm(){await api('/api/confirm',{code:auth.code,stage:state.stage,game:state.game,turn:state.turn,ct:(performance.now()-shownAt)/1000},auth.token);key='';await poll()}
+function render(s){
+ $('entry').hidden=true;$('participant').hidden=false;
+ $('status').innerHTML=`<p>参加コード ${esc(s.code)} ／ Player ${s.player_number}</p><p class="metric">${s.stage==='practice'?'練習':'ゲーム '+s.game}　ターン ${s.turn}/${s.stage==='practice'?3:16}</p>`;
+ let html='';
+ if(['lobby','ready','break'].includes(s.phase)){
+  html=s.phase==='lobby'?'<h2>説明と準備</h2><p>毎回、投資するかどうかを選びます。投資者が4人以下なら全員成功し、5人以上なら4人を抽選します。500ポイントなら非投資で550、成功で580、失敗では500になります。</p><p>選択15秒、結果表示15秒で自動進行します。未送信はゲーム上は非投資となり、自分で選んだ回答とは別に記録されます。選択と結果確認にかかった時間も記録します。困った場合は担当者に申し出てください。</p>':s.phase==='ready'?'<h2>本番の準備</h2><p>ここから16ターンを3ゲーム行います。各ゲームは500ポイントから始まります。</p>':'<h2>休憩</h2><p>休憩時間が終わり、全員が準備できたら次のゲームを開始します。</p>';
+  html+=s.ready?'<p>準備完了です。他の参加者の準備を待っています。</p>':'<p><label><input type="checkbox" id="understood">説明を確認し、準備ができました</label></p><button id="ready" disabled class="primary">準備完了</button>';
+  if(s.phase==='lobby')html+=`<p>現在の接続数：${s.joined}/8</p>`;
+ }else if(s.phase==='decision'){
+  html=`<p class="metric">現在資産：${s.wealth.toFixed(0)} ポイント</p>`;
+  html+=s.published_wealths?`<p>表示中の資産情報：ターン${s.published_turn}終了時</p><p>${s.published_wealths.map((w,i)=>`Player ${i+1}: ${w.toFixed(0)}`).join(' ／ ')}</p>`:'<p>資産情報はまだ公開されていません。</p>';
+  html+=s.time_to_public===null?'<p>今後の資産情報更新はありません。</p>':s.time_to_public===0?'<p>このターン終了後に資産情報が更新されます。</p>':`<p>次回公開まで：${s.time_to_public}ターン</p>`;
+  html+=s.submitted?'<p>回答を受け付けました。結果の表示までお待ちください。</p>':'<div class="actions"><button class="primary" data-choice="1">投資する</button><button data-choice="0">投資しない</button></div>';
+ }else if(s.phase==='result'){
+  const r=s.result;html=`<h2>結果</h2><p>${esc(({Success:'投資成功',Failure:'投資失敗','Not Invest':'非投資として進行'})[r.result])}</p><p class="metric">資産：${r.wealth_after.toFixed(0)} ポイント</p><p>投資した人数：${r.num_invested}人 ／ 成功した人数：${r.num_success}人</p>`;
+  if(r.notice)html+='<p class="notice">直近3回は、これまでの同じ条件での平均より短い時間で選択しています。現在の目標や情報を確認してみてください。</p>';
+  html+=r.result_review_time===null?'<button id="confirm">確認しました</button>':'<p>確認を記録しました。次の画面までお待ちください。</p>';
+ }else if(s.phase==='finished')html='<h2>実験は終了しました</h2><p>記録は保存されています。ありがとうございました。</p><button id="leave">参加コードの入力画面へ戻る</button>';
+ else html='<h2>実験は中断されています</h2><p>これまでの確定済み記録は保存されています。担当者にお知らせください。</p><button id="leave">参加コードの入力画面へ戻る</button>';
+ $('body').innerHTML=html;
+ if($('ready')){$('understood').onchange=()=>{$('ready').disabled=!$('understood').checked};$('ready').onclick=()=>act(ready)}
+ document.querySelectorAll('[data-choice]').forEach(b=>b.onclick=()=>act(()=>submit(Number(b.dataset.choice))));
+ if($('confirm'))$('confirm').onclick=()=>act(confirm);
+ if($('leave'))$('leave').onclick=()=>{auth=null;state=null;key='';localStorage.removeItem('repeat-investment-participant');$('entry').hidden=false;$('participant').hidden=true;$('error').textContent=''};
+}
+async function poll(){if(!auth)return;try{let s=await api('/api/state?code='+encodeURIComponent(auth.code),null,auth.token);offset=s.server_time-Date.now()/1000;let next=[s.phase,s.stage,s.game,s.turn,s.submitted,s.ready,s.result?.result_review_time].join(':');state=s;if(next!==key){const phaseKey=[s.phase,s.stage,s.game,s.turn].join(':');const previousPhase=key.split(':').slice(0,4).join(':');if(phaseKey!==previousPhase)shownAt=performance.now();key=next;render(s)}}catch(e){error(e)}}
+setInterval(poll,800);setInterval(()=>{if(state){const left=state.deadline===null?null:Math.max(0,state.deadline-(Date.now()/1000+offset));$('remaining').textContent=left===null?'':`この段階の残り時間：約${Math.ceil(left)}秒`}},100);
+if(auth)poll();if(adminToken)act(sessions);
+</script></html>
