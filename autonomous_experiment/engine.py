@@ -3,7 +3,9 @@ import csv
 import hashlib
 import io
 import json
+import math
 import random
+import re
 import secrets
 import sqlite3
 import time
@@ -96,7 +98,7 @@ class Experiment:
                 return p
         raise PermissionError('参加用の認証情報を確認してください。')
 
-    def join(self, code):
+    def join(self, code, participant_label=None):
         token = secrets.token_urlsafe(32)
         with self.transaction(code) as (db,s):
             required = 1 if s['mode']=='bot' else 8
@@ -104,7 +106,13 @@ class Experiment:
             if s['phase'] != 'lobby' or len(humans) >= required:
                 raise ValueError('この実験回への新規参加受付は終了しています。')
             number = 1 if s['mode']=='bot' else len(humans)+1
+            label = participant_label if participant_label is not None else f'P{number:02}'
+            if not isinstance(label,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}',label):
+                raise ValueError('参加者IDは半角英数字・ハイフン・アンダースコアで入力してください。')
+            if any(p.get('label')==label for p in humans):
+                raise ValueError('この参加者IDは既に使用されています。前回の参加情報から戻ってください。')
             p = self.new_player(number, token=token)
+            p['label'] = label
             s['players'].append(p)
             self.event(db,s,'joined',{'player_id':p['id']})
         return token
@@ -196,6 +204,7 @@ class Experiment:
             p['wealth'] = old*(1.10 if not c['choice'] else 1.16 if p['id'] in winners else 1.)
             record = dict(session_id=s['id'],stage=s['stage'],game=s['game'],period=s['turn'],
                 player_id=p['id'],player_number=p['number'],is_bot=p['bot'],
+                participant_label=p.get('label',f"P{p['number']:02}"),record_status='finalized',
                 intent_choice=c['choice'] if c['source']=='participant' else None,
                 executed_choice=c['choice'],choice_source=c['source'],response_time=rt,
                 received_at=c['received'],decision_deadline=s['deadline'],result=result,
@@ -261,8 +270,58 @@ class Experiment:
         for code in codes:
             with self.transaction(code) as (db,s):
                 if s['phase'] in ('decision','result','break'):
+                    self.preserve_inflight(db,s,time.time())
                     s.update(phase='interrupted',deadline=None,interrupted_reason='server_restart')
                     self.event(db,s,'interrupted_after_restart')
+
+    def preserve_inflight(self, db, s, now):
+        if s['phase']=='decision':
+            for p in s['players']:
+                    c=s['choices'].get(p['id'])
+                    # A participant who has not responded is not labelled as a timeout on withdrawal.
+                    record=dict(session_id=s['id'],stage=s['stage'],game=s['game'],period=s['turn'],
+                        player_id=p['id'],player_number=p['number'],is_bot=p['bot'],
+                        participant_label=p.get('label',f"P{p['number']:02}"),
+                        record_status='aborted_before_result',
+                        intent_choice=c['choice'] if c and c['source']=='participant' else None,
+                        executed_choice=None,choice_source=c['source'] if c else 'not_submitted_at_stop',
+                        response_time=c['rt'] if c else None,received_at=c['received'] if c else None,
+                        decision_deadline=s['deadline'],result=None,wealth_before=p['wealth'],wealth_after=None,
+                        result_review_time=None,stopped_at=now)
+                    db.execute('INSERT INTO logs VALUES(?,?,?,?,?,?)',
+                        (s['id'],s['stage'],s['game'],s['turn'],p['id'],json.dumps(record)))
+
+    def stop(self, code, token=None, administrator=False, now=None):
+        """Stop a whole cohort atomically, retaining finalized and in-flight responses."""
+        now=time.time() if now is None else now
+        with self.transaction(code) as (db,s):
+            actor=None if administrator else self.player(s,token or '')['id']
+            if s['phase'] in ('finished','aborted','interrupted'):
+                return False
+            self.preserve_inflight(db,s,now)
+            previous_phase=s['phase']
+            s.update(phase='aborted',deadline=None,stopped_at=now,
+                     stop_reason='administrator_stop' if administrator else 'participant_withdrew',
+                     stopped_by=actor)
+            self.event(db,s,'experiment_stopped',
+                       {'actor':actor,'administrator':administrator,'previous_phase':previous_phase},now)
+            return True
+
+    @staticmethod
+    def distribution(values):
+        """Match the original anonymous histogram: width 5, origin at min, rightmost edge inclusive."""
+        if values is None:
+            return None
+        low,high=min(values),max(values)
+        count=max(1,math.ceil((high-low)/5))
+        bins=[0]*count
+        if high>low:
+            for value in values:
+                index=min(count-1,int((value-low)/5))
+                bins[index]+=1
+        return dict(min=low,max=high,bin_width=5,
+                    bins=[dict(left=low+i*5,count=n) for i,n in enumerate(bins)] if high>low else [],
+                    x_min=low if high>low else low-5,x_max=high if high>low else high+5)
 
     def confirm_result(self, code, token, game, turn, stage, ct, now=None):
         now = time.time() if now is None else now
@@ -288,16 +347,25 @@ class Experiment:
             result=None
             if s['phase']=='result' and row:
                 full=json.loads(row[0])
-                result={key:full[key] for key in ['result','wealth_before','wealth_after','num_invested','num_success','result_review_time']}
+                result={key:full[key] for key in ['result','wealth_before','wealth_after','num_invested','num_success','result_review_time','choice_source','executed_choice']}
                 result['notice']=full['rt_notice_shown']
+                result['num_failed']=full['num_invested']-full['num_success']
+                result['num_not_invested']=8-full['num_invested']
             next_public = next((t for t in p['schedule'] if t>=s['turn']),None)
+            summary_row=db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND turn=16 AND player_id=?',
+                                   (s['id'],'main',s['game'],p['id'])).fetchone()
+            summary=None
+            if summary_row:
+                final=json.loads(summary_row[0])
+                if final.get('rank_after') is not None:
+                    summary=dict(rank=final['rank_after'],wealth=final['wealth_after'],players=8)
             return dict(code=code,mode=s['mode'],phase=s['phase'],stage=s['stage'],game=s['game'],
                 turn=s['turn'],deadline=s['deadline'],server_time=time.time() if now is None else now,
                 player_number=p['number'],wealth=p['wealth'],ready=p['ready'],
                 joined=len(s['players']),submitted=p['id'] in s['choices'],
-                published_wealths=p['published'],published_turn=p['published_turn'],
+                published_distribution=self.distribution(p['published']),published_turn=p['published_turn'],
                 time_to_public=next_public-s['turn'] if next_public is not None else None,
-                result=result)
+                game_summary=summary,result=result)
 
     def sessions(self):
         with self.connection() as db:
@@ -316,7 +384,8 @@ class Experiment:
     def export_csv(self, session_id):
         rows=self.records(session_id)
         if not rows: return b''
-        output=io.StringIO(newline=''); writer=csv.DictWriter(output,fieldnames=list(rows[0]))
+        fields=list(dict.fromkeys(key for row in rows for key in row))
+        output=io.StringIO(newline=''); writer=csv.DictWriter(output,fieldnames=fields)
         writer.writeheader()
         for row in rows:
             writer.writerow({k:json.dumps(v,ensure_ascii=False) if isinstance(v,(dict,list)) else v for k,v in row.items()})

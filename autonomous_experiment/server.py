@@ -80,8 +80,15 @@ def make_server(engine, password, host='127.0.0.1', port=8502):
                     self.admin()
                     code=engine.create(data.get('mode','human'),data.get('rt_feedback',False))
                     self.send(200,{'code':code})
+                elif path=='/api/admin/stop':
+                    self.admin()
+                    engine.stop(data['code'],administrator=True)
+                    self.send(200,{'ok':True})
                 elif path=='/api/join':
-                    self.send(200,{'token':engine.join(data.get('code','').upper())})
+                    self.send(200,{'token':engine.join(data.get('code','').upper(),data.get('participant_label'))})
+                elif path=='/api/stop':
+                    engine.stop(data['code'],token=self.token())
+                    self.send(200,{'ok':True})
                 elif path=='/api/ready':
                     engine.ready(data['code'],self.token()); self.send(200,{'ok':True})
                 elif path=='/api/choice':

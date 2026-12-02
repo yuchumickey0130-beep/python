@@ -1,4 +1,6 @@
 import concurrent.futures
+import csv
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -50,6 +52,9 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(state['phase'],'break')
                 self.engine.ready(code,token,now=state['deadline'])
         self.assertEqual(self.engine.view(code,token)['phase'],'finished')
+        summary=self.engine.view(code,token)['game_summary']
+        self.assertTrue(1<=summary['rank']<=8)
+        self.assertAlmostEqual(summary['wealth'],500*1.1**16)
         sessions=self.engine.sessions(); sid=sessions[0]['id']
         self.assertEqual(sessions[0]['rows'],(3+48)*8)
         reopened=Experiment(self.engine.path)
@@ -126,6 +131,69 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.confirm_result(code,token,0,1,'practice',1,now=30)
 
+    def test_histogram_is_anonymous_and_uses_original_bin_edges(self):
+        distribution=self.engine.distribution([500,505,510,510,510,515,520,520])
+        self.assertEqual(distribution['bin_width'],5)
+        self.assertEqual([b['count'] for b in distribution['bins']],[1,1,3,3])
+        self.assertEqual(self.engine.distribution([500]*8)['bins'],[])
+        code,token=self.bot_room()
+        self.engine.tick(now=15)
+        view=self.engine.view(code,token)
+        self.assertNotIn('published_wealths',view)
+        self.assertEqual(sum(b['count'] for b in view['published_distribution']['bins']),8)
+
+    def test_participant_stop_preserves_answers_without_fabricating_results(self):
+        code,token=self.bot_room()
+        self.engine.submit(code,token,0,1,'practice',1,1,now=1)
+        self.assertTrue(self.engine.stop(code,token,now=2))
+        sid=self.engine.sessions()[0]['id']
+        records=self.engine.records(sid)
+        own=next(x for x in records if not x['is_bot'])
+        self.assertEqual(own['intent_choice'],1)
+        self.assertEqual(own['response_time'],1)
+        self.assertIsNone(own['executed_choice'])
+        self.assertIsNone(own['result'])
+        self.assertIsNone(own['wealth_after'])
+        self.assertEqual(own['record_status'],'aborted_before_result')
+        self.assertEqual(self.engine.view(code,token)['wealth'],500)
+        self.engine.tick(now=999)
+        self.assertEqual(self.engine.view(code,token)['phase'],'aborted')
+        self.assertFalse(self.engine.stop(code,token,now=1000))
+        self.assertEqual(len(self.engine.records(sid)),8)
+        with self.assertRaises(ValueError):
+            self.engine.submit(code,token,0,1,'practice',0,1,now=3)
+
+    def test_stop_after_result_keeps_original_records_and_mixed_csv_exports(self):
+        code,token=self.bot_room()
+        self.finish_turn(code,token)
+        sid=self.engine.sessions()[0]['id']
+        previous=self.engine.records(sid)
+        self.engine.stop(code,administrator=True,now=31)
+        self.assertEqual(self.engine.records(sid)[:8],previous)
+        rows=list(csv.DictReader(io.StringIO(self.engine.export_csv(sid).decode('utf-8-sig'))))
+        self.assertEqual(len(rows),16)
+        self.assertEqual(sum(r['record_status']=='finalized' for r in rows),8)
+        self.assertEqual(sum(r['record_status']=='aborted_before_result' for r in rows),8)
+
+    def test_stop_permissions_and_restart_preserve_pending_answers(self):
+        code,token=self.bot_room()
+        other,other_token=self.bot_room()
+        with self.assertRaises(PermissionError): self.engine.stop(code,other_token)
+        self.engine.submit(code,token,0,1,'practice',0,1,now=1)
+        self.engine.interrupt_running_after_restart()
+        self.assertEqual(self.engine.view(code,token)['phase'],'interrupted')
+        sid=next(x['id'] for x in self.engine.sessions() if x['code']==code)
+        own=next(x for x in self.engine.records(sid) if not x['is_bot'])
+        self.assertEqual(own['intent_choice'],0)
+        self.assertIsNone(own['wealth_after'])
+
+    def test_participant_labels_are_unique_within_room(self):
+        code=self.engine.create('human')
+        token=self.engine.join(code,'P01')
+        with self.assertRaises(ValueError): self.engine.join(code,'P01')
+        with self.assertRaises(ValueError): self.engine.join(code,'=SUM(1,2)')
+        self.assertEqual(self.engine.view(code,token)['player_number'],1)
+
     def test_admin_endpoints_require_login_and_relogin_reads_saved_records(self):
         code,token=self.bot_room()
         self.engine.tick(now=15)
@@ -142,6 +210,13 @@ class RuntimeTests(unittest.TestCase):
             req=urllib.request.Request(base+'/api/admin/sessions',headers={'Authorization':'Bearer '+admin})
             with urllib.request.urlopen(req) as response: sessions=json.load(response)
             self.assertEqual(sessions[0]['rows'],8)
+            bad=urllib.request.Request(base+'/api/admin/stop',json.dumps({'code':code}).encode(),{'Content-Type':'application/json'})
+            with self.assertRaises(urllib.error.HTTPError) as unauthorized: urllib.request.urlopen(bad)
+            self.assertEqual(unauthorized.exception.code,403)
+            req=urllib.request.Request(base+'/api/admin/stop',json.dumps({'code':code}).encode(),{'Content-Type':'application/json','Authorization':'Bearer '+admin})
+            with urllib.request.urlopen(req) as response: self.assertTrue(json.load(response)['ok'])
+            self.assertEqual(self.engine.view(code,token)['phase'],'aborted')
+            self.assertEqual(len(self.engine.records(sessions[0]['id'])),8)
             with urllib.request.urlopen(base+'/') as response: self.assertIn('参加コード'.encode(),response.read())
         finally:
             http.shutdown();thread.join();http.server_close()
