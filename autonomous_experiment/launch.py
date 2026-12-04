@@ -4,22 +4,33 @@ import getpass
 import os
 from pathlib import Path
 import sys
+import subprocess
 
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--lan',action='store_true')
     parser.add_argument('--check',action='store_true')
+    parser.add_argument('--remote',action='store_true')
+    parser.add_argument('--setup-remote',action='store_true')
     args=parser.parse_args()
     if sys.version_info<(3,10):
         raise SystemExit('Python 3.10以上が必要です。')
     print(f'Python: {sys.executable}',flush=True)
+    if args.setup_remote or os.environ.get('EXPERIMENT_SETUP_REMOTE')=='1':
+        from remote import setup
+        setup()
+        return
     if args.check or os.environ.get('EXPERIMENT_CHECK')=='1':
         print('実行環境を確認しました。サーバーはまだ起動していません。',flush=True)
         return
     password=getpass.getpass('管理者パスワードを設定してください（12文字以上）: ')
     if len(password)<12:
         raise SystemExit('パスワードは12文字以上にしてください。')
+    if args.remote or os.environ.get('EXPERIMENT_REMOTE')=='1':
+        from remote import run
+        run(password)
+        return
     os.environ['EXPERIMENT_ADMIN_PASSWORD']=password
     host='0.0.0.0' if args.lan or os.environ.get('EXPERIMENT_LAN')=='1' else '127.0.0.1'
     sys.argv=[str(Path(__file__).with_name('server.py')),'--host',host,'--port','8502']
@@ -31,4 +42,8 @@ def main():
         os.environ.pop('EXPERIMENT_ADMIN_PASSWORD',None)
 
 
-if __name__=='__main__': main()
+if __name__=='__main__':
+    try:
+        main()
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        raise SystemExit(str(error))
