@@ -1,4 +1,4 @@
-param([string]$PythonExe, [switch]$Lan, [switch]$Check, [switch]$Remote, [switch]$SetupRemote)
+param([string]$PythonExe, [switch]$Lan, [switch]$Check, [switch]$Remote, [switch]$SetupRemote, [switch]$RemoteSsh)
 $ErrorActionPreference = 'Stop'
 if (-not $PythonExe) {
     $taskPythonCommand = Get-Command python -ErrorAction SilentlyContinue
@@ -23,6 +23,7 @@ $taskLaunchArgs = @()
 if ($Lan) { $taskLaunchArgs += '--lan' }
 if ($Check) { $taskLaunchArgs += '--check' }
 if ($Remote) { $taskLaunchArgs += '--remote' }
+if ($RemoteSsh) { $taskLaunchArgs += '--remote-ssh' }
 if ($SetupRemote) { $taskLaunchArgs += '--setup-remote' }
 & $PythonExe -X utf8 (Join-Path $PSScriptRoot 'launch.py') @taskLaunchArgs
 exit $LASTEXITCODE

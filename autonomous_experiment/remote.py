@@ -83,15 +83,21 @@ def setup():
 
 
 class Tunnel:
+    url_pattern = URL_PATTERN
+
     def __init__(self, executable, target):
-        self.output = queue.Queue()
-        self.tail = []
         self.folder = tempfile.TemporaryDirectory(prefix='investment-tunnel-')
         config = Path(self.folder.name)/'config.yml'
         config.write_text('{}\n', encoding='utf-8')
         command = [executable, '--config', str(config), '--no-autoupdate', 'tunnel',
                    '--url', target, '--protocol', 'http2', '--metrics', '127.0.0.1:0']
+        self._start(command)
+
+    def _start(self, command):
+        self.output = queue.Queue()
+        self.tail = []
         self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        stdin=subprocess.DEVNULL,
                                         text=True, encoding='utf-8', errors='replace',
                                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
         self.reader = threading.Thread(target=self._read, daemon=True)
@@ -101,22 +107,26 @@ class Tunnel:
         for line in self.process.stdout:
             self.output.put(line.rstrip())
 
+    def origin_from_line(self, line):
+        match = self.url_pattern.search(line)
+        return match[0] if match else None
+
     def wait_url(self, timeout=60):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
                 line = self.output.get(timeout=.2)
                 self.tail = (self.tail + [line])[-8:]
-                match = URL_PATTERN.search(line)
-                if match:
-                    return match[0]
+                origin = self.origin_from_line(line)
+                if origin:
+                    return origin
             except queue.Empty:
                 if self.process.poll() is not None:
                     break
         if any('status 429' in line for line in self.tail):
             raise RuntimeError('CloudflareがURL発行を制限しています（429）。時間を空けて再実行してください。'
                                '外部接続はまだ開始していません。')
-        raise RuntimeError('外部接続を開始できませんでした。\n' + '\n'.join(self.tail))
+        raise RuntimeError('外部接続を開始できませんでした。\n' + '\n'.join(line[:500] for line in self.tail))
 
     def close(self):
         if self.process.poll() is None:
@@ -128,7 +138,8 @@ class Tunnel:
                 self.process.wait(timeout=5)
         self.reader.join(timeout=2)
         self.process.stdout.close()
-        self.folder.cleanup()
+        if self.folder:
+            self.folder.cleanup()
 
 
 def make_remote_server(app, port=0):
@@ -150,10 +161,19 @@ def close_remote_server(server):
     wasyncore.close_all(server._map)
 
 
-def run(password, db=None, admin_port=8502):
+def open_tunnel(target, provider='cloudflare'):
+    if provider == 'localhost-run':
+        from ssh_tunnel import SshTunnel
+        return SshTunnel(target)
+    if provider != 'cloudflare':
+        raise ValueError('未対応の接続サービスです。')
     executable = cloudflared_path()
     if not executable:
         raise RuntimeError('先に start.cmd -SetupRemote を実行してください。')
+    return Tunnel(executable, target)
+
+
+def run(password, db=None, admin_port=8502, provider='cloudflare'):
     engine = Experiment(db or data_path())
     local = external = tunnel = worker = None
     threads = []
@@ -171,8 +191,8 @@ def run(password, db=None, admin_port=8502):
             threads.append(thread)
         print(f'管理者用（このPCだけ）: http://127.0.0.1:{local.effective_port}/', flush=True)
         print(f'記録保存先: {engine.path}', flush=True)
-        print('外部接続を開始しています…', flush=True)
-        tunnel = Tunnel(executable, f'http://127.0.0.1:{external.effective_port}')
+        print(f'外部接続を開始しています（{provider}）…', flush=True)
+        tunnel = open_tunnel(f'http://127.0.0.1:{external.effective_port}', provider)
         origin = tunnel.wait_url()
         public_app.set_public_origin(origin)
         print(f'参加者用（別ネットワークから接続可）: {origin}/', flush=True)
@@ -181,7 +201,11 @@ def run(password, db=None, admin_port=8502):
         while not stop.wait(.5):
             # Drain diagnostics without exposing request data or growing memory indefinitely.
             while not tunnel.output.empty():
-                tunnel.tail = (tunnel.tail + [tunnel.output.get_nowait()])[-8:]
+                line = tunnel.output.get_nowait()
+                updated_origin = tunnel.origin_from_line(line)
+                if updated_origin and updated_origin != origin:
+                    raise RuntimeError('外部URLが変更されました。記録を保持して中断します。再起動して新しい回を用意してください。')
+                tunnel.tail = (tunnel.tail + [line])[-8:]
             if tunnel.process.poll() is not None:
                 raise RuntimeError('外部接続が終了しました。進行中の実験を中断し、記録を保持します。')
             if any(not thread.is_alive() for thread in threads):

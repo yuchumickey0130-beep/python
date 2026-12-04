@@ -43,9 +43,27 @@ URLは起動ごとに変わり、終了後は使えない。再起動後の別UR
 
 `-SetupRemote` はSHA256を確認し、依存物をGit対象外の `tools` に置く。システムPythonへのパッケージ導入、Windowsサービス登録、ファイアウォール設定変更は行わない。既に導入済みのcloudflaredを使う場合はPATH、または `EXPERIMENT_CLOUDFLARED` で実行ファイルを指定できる。別PCにはGitからコードを取得し、初回セットアップを行う。ソフト・DB・CSV・パスワードはGitへ含めない。
 
-Cloudflare Quick Tunnelはアカウント不要の一時テスト用で、稼働保証はない。2026年12月4日のこのPCでの実接続検証は、Cloudflare側のURL発行が429となり、時間を空けた1回の再試行でも同じだった。アプリと権限のローカル検証は完了したが、実際のHTTPS疎通とスマホ回線での操作確認は未完了。429の場合は時間を空けて再実行する。
+Cloudflare Quick Tunnelはアカウント不要の一時テスト用で、稼働保証はない。2026年12月4日のこのPCでの実接続検証は、Cloudflare側のURL発行が429となり、時間を空けた1回の再試行でも同じだった。その後の本人の実行でも429だったため、下記の代替モードを追加した。Cloudflare経路そのものの疎通とスマホ回線での実機確認は未完了。
 
-初回の確認はスマホのWi-Fiを切って行う。HTTPSで開く → 参加コード・IDで参加 → 準備完了 → 回答 → ホストPCの管理画面で保存記録・CSVを確認する。最初は合成Botの動作確認用モードを使い、正式な研究参加者のデータを通信試験に使わない。通信はCloudflareを経由する。研究用IDでも選択・時間等は外部サービスを通るため、正式な本実験の実施範囲と外部送信の取扱いは別途計画へ反映する。今回の接続試験の決定だけで、人間8名の本実験を遠隔実施へ変更したとは扱わない。
+### Cloudflareが429の場合：localhost.runで接続する
+
+このPCでは準備済みなので、同じフォルダで次を実行する。別PCでは先に `start.cmd -SetupRemote` でWaitressを導入し、Windows標準のOpenSSHクライアントが使えることを確認する。
+
+```powershell
+.\start.cmd -RemoteSsh
+```
+
+管理者パスワードを入力すると、参加者用の `https://……app.lhr.life/` 等のURLが出る。管理画面は引き続きホストPCの `http://127.0.0.1:8502/`。管理者が参加コードを作り、参加者にはHTTPS URL・参加コード・参加者IDを渡す。公開側の画面・進行・保存先・管理APIの遮断はCloudflareモードと共通。
+
+このモードはlocalhost.runを経由し、CloudflareのURL発行APIは使わない。アカウント登録は不要。SSHにはnokeyユーザーを使い、個人のSSH設定・秘密鍵・エージェントを使わない。サーバーの公開鍵は公式掲載のSHA256指紋と照合して固定し、ホスト鍵確認を無効にしない。鍵が変更されたら接続を拒否する。転送先は参加者専用のホスト内ポート1つだけ。サービスの管理サイトURLを参加者用として誤取得しないよう、割当完了のJSONイベントから取得する。
+
+無料枠には共有帯域とドメイン変更がある。URL変更や接続プロセス終了を検出した場合は、記録を保持して中断する。SSHの外向き通信が許可されているネットワークで使う。自動再接続で途中の回を追走させない。停止はCtrl+C。正式な本実験への採用とは区別し、まず合成Botモードで試す。
+
+2026年12月4日、合成データだけの一時DBを使い、localhost.runの実HTTPS経由で参加・準備・回答・結果・中止と、ホスト内の管理者CSV取得に成功した。公開側の管理API拒否とソース・DBの非配信も確認した。スマホ回線での実機確認は利用者側で行う。
+
+公式資料：[localhost.runの接続方法](https://localhost.run/docs/faq)、[HTTPSとSSHホスト鍵](https://localhost.run/docs/security)、[無料枠の条件](https://localhost.run/docs/free-tier)。
+
+初回の確認はスマホのWi-Fiを切って行う。HTTPSで開く → 参加コード・IDで参加 → 準備完了 → 回答 → ホストPCの管理画面で保存記録・CSVを確認する。最初は合成Botの動作確認用モードを使い、正式な研究参加者のデータを通信試験に使わない。通信は選択したCloudflareまたはlocalhost.runを経由する。研究用IDでも選択・時間等は外部サービスを通るため、正式な本実験の実施範囲と外部送信の取扱いは別途計画へ反映する。今回の接続試験の決定だけで、人間8名の本実験を遠隔実施へ変更したとは扱わない。
 
 参照：[Quick Tunnels公式説明](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)、[cloudflared公式配布](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)、[Waitress](https://docs.pylonsproject.org/projects/waitress/en/latest/)。
 

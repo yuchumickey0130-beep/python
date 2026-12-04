@@ -1,5 +1,6 @@
 """Opt-in real HTTPS tunnel smoke test, using ONLY a temporary database."""
 import json
+import argparse
 import os
 from pathlib import Path
 import secrets
@@ -10,8 +11,9 @@ import urllib.error
 import urllib.request
 
 from engine import Experiment
-from remote import Tunnel, cloudflared_path, make_remote_server, close_remote_server
+from remote import open_tunnel, make_remote_server, close_remote_server
 from webapp import ExperimentApp
+from server import start_scheduler
 
 
 def request(base, path, data=None, token=''):
@@ -28,6 +30,9 @@ def request(base, path, data=None, token=''):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--provider', choices=('cloudflare', 'localhost-run'), default='cloudflare')
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='investment-remote-qa-') as folder:
         password = secrets.token_urlsafe(24)
         engine = Experiment(Path(folder)/'test.sqlite3')
@@ -36,20 +41,24 @@ def main():
         threads = [threading.Thread(target=s.run, daemon=True) for s in (local, public)]
         for thread in threads:
             thread.start()
+        stop = threading.Event()
+        worker = start_scheduler(engine, stop)
         tunnel = None
         try:
-            tunnel = Tunnel(cloudflared_path(), f'http://127.0.0.1:{public.effective_port}')
+            tunnel = open_tunnel(f'http://127.0.0.1:{public.effective_port}', args.provider)
             origin = tunnel.wait_url()
             app.set_public_origin(origin)
-            for attempt in range(15):
+            diagnostic = None
+            for attempt in range(5):
                 try:
-                    if request(origin, '/')[0] == 200:
+                    diagnostic = request(origin, '/')
+                    if diagnostic[0] == 200:
                         break
-                except (OSError, urllib.error.URLError):
-                    pass
+                except (OSError, urllib.error.URLError) as error:
+                    diagnostic = str(error)
                 time.sleep(1)
             else:
-                raise RuntimeError('HTTPS tunnel did not become reachable')
+                raise RuntimeError(f'HTTPS tunnel did not become reachable: {origin} {str(diagnostic)[:500]}')
             local_base = f'http://127.0.0.1:{local.effective_port}'
             status, admin = request(local_base, '/api/admin/login', {'password': password})
             assert status == 200, (status, admin)
@@ -80,10 +89,22 @@ def main():
                 Path(os.environ['REMOTE_QA_ORIGIN_FILE']).write_text(origin, encoding='utf-8')
                 print('HTTPS UI fixture ready', flush=True)
                 time.sleep(45)
+            if os.environ.get('REMOTE_QA_FIXTURE_FILE'):
+                fixture = Path(os.environ['REMOTE_QA_FIXTURE_FILE'])
+                status, room = request(local_base, '/api/admin/create', {'mode': 'bot'}, admin['token'])
+                assert status == 200
+                fixture.write_text(json.dumps({'origin': origin, 'code': room['code']}), encoding='utf-8')
+                print('HTTPS browser fixture ready', flush=True)
+                deadline = time.monotonic() + 55
+                while time.monotonic() < deadline and not fixture.with_suffix('.done').exists():
+                    time.sleep(.2)
+                assert fixture.with_suffix('.done').exists(), 'HTTPS browser check did not complete'
             print(json.dumps({'real_https_tunnel': True, 'join_ready_choice_result_stop': True,
                               'local_admin_csv': True, 'public_admin_denied': True,
                               'source_and_database_not_served': True, 'synthetic_rows': 8}), flush=True)
         finally:
+            stop.set()
+            worker.join(timeout=2)
             if tunnel:
                 tunnel.close()
             for server in (public, local):

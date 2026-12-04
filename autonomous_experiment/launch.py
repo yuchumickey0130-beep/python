@@ -12,6 +12,7 @@ def main():
     parser.add_argument('--lan',action='store_true')
     parser.add_argument('--check',action='store_true')
     parser.add_argument('--remote',action='store_true')
+    parser.add_argument('--remote-ssh',action='store_true')
     parser.add_argument('--setup-remote',action='store_true')
     args=parser.parse_args()
     if sys.version_info<(3,10):
@@ -27,6 +28,10 @@ def main():
     password=getpass.getpass('管理者パスワードを設定してください（12文字以上）: ')
     if len(password)<12:
         raise SystemExit('パスワードは12文字以上にしてください。')
+    if args.remote_ssh or os.environ.get('EXPERIMENT_REMOTE_SSH')=='1':
+        from remote import run
+        run(password, provider='localhost-run')
+        return
     if args.remote or os.environ.get('EXPERIMENT_REMOTE')=='1':
         from remote import run
         run(password)
