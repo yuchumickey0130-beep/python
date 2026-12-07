@@ -1,0 +1,2 @@
+# The fixed source checksum must survive Windows/Linux checkouts byte-for-byte.
+source/claude_first_response.md -text
