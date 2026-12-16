@@ -12,7 +12,7 @@ import urllib.request
 
 from engine import Experiment
 from webapp import ExperimentApp
-from remote import dependency_path, make_remote_server, close_remote_server, run
+from remote import dependency_path, make_remote_server, close_remote_server, run, Tunnel
 
 dependency_path()
 try:
@@ -32,6 +32,13 @@ class RemoteBoundaryTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_cloudflare_api_diagnostic_is_not_a_participant_url(self):
+        tunnel=Tunnel.__new__(Tunnel)
+        self.assertIsNone(tunnel.origin_from_line('request failed https://api.trycloudflare.com/tunnel: 429'))
+        self.assertIsNone(tunnel.origin_from_line('lookup https://api.trycloudflare.com: getaddrinfo failed'))
+        self.assertEqual(tunnel.origin_from_line('| https://actual-test-room.trycloudflare.com |'),
+                         'https://actual-test-room.trycloudflare.com')
 
     def request(self, app, path, data=None, token='', origin=None, host=None, **headers):
         env = {'REQUEST_METHOD': 'GET' if data is None else 'POST',

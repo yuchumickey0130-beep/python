@@ -22,7 +22,7 @@ class RuntimeTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def bot_room(self, feedback=False):
-        code=self.engine.create('bot',feedback,now=0)
+        code=self.engine.create('bot',feedback,now=0,durations=dict(decision=15,result=15,rest=120))
         token=self.engine.join(code)
         self.engine.ready(code,token,now=0)
         return code,token

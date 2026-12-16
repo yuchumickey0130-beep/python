@@ -12,6 +12,11 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+TIMING_PROFILES = {
+    'standard': dict(decision=60, result=15, rest=120),
+    'quick': dict(decision=5, result=5, rest=5),
+}
+
 
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
@@ -65,22 +70,34 @@ class Experiment:
                    (s['id'], time.time() if now is None else now, kind,
                     json.dumps(detail or {}, ensure_ascii=False)))
 
-    def create(self, mode='human', rt_feedback=False, now=None, durations=None):
+    def create(self, mode='human', rt_feedback=False, now=None, durations=None,
+               timing_profile='standard', sound_notifications=False):
         if mode not in ('human', 'bot'):
             raise ValueError('不明な実験モードです。')
+        if timing_profile not in TIMING_PROFILES:
+            raise ValueError('時間設定を選び直してください。')
+        if type(sound_notifications) is not bool:
+            raise ValueError('切替音の設定を確認してください。')
+        selected = dict(TIMING_PROFILES[timing_profile] if durations is None else durations)
+        if set(selected) != {'decision','result','rest'} or any(
+                type(v) not in (int,float) or not math.isfinite(v) or not 0<v<=3600
+                for v in selected.values()):
+            raise ValueError('時間設定が範囲外です。')
         now = time.time() if now is None else now
         code = secrets.token_hex(4).upper()
         s = dict(id=secrets.token_hex(16), code=code, seed=secrets.token_hex(16),
                  created=now, mode=mode, rt_feedback=bool(rt_feedback), phase='lobby',
                  stage='practice', game=0, turn=1, deadline=None, players=[], choices={},
-                 durations=durations or dict(decision=15, result=15, rest=120), games=3,
+                 durations=selected, timing_profile=timing_profile if durations is None else 'custom',
+                 protocol_version='fixed-time-20261215',sound_notifications=sound_notifications,games=3,
                  interrupted_reason=None)
         if mode == 'bot':
             s['players'] = [self.new_player(i+2, bot=True) for i in range(7)]
         with self.connection() as db:
             db.execute('INSERT INTO sessions VALUES(?,?,?)',
                        (s['id'], code, json.dumps(s, ensure_ascii=False)))
-            self.event(db, s, 'created', {'mode':mode}, now)
+            self.event(db, s, 'created', {'mode':mode,'durations':selected,
+                'timing_profile':s['timing_profile'],'sound_notifications':sound_notifications}, now)
         return code
 
     @staticmethod
@@ -156,12 +173,14 @@ class Experiment:
         now = time.time() if now is None else now
         if type(choice) is not int or choice not in (0,1):
             raise ValueError('投資する／しないを選んでください。')
-        if not isinstance(rt,(float,int)) or not 0 < rt <= 15:
+        if type(rt) not in (float,int) or not math.isfinite(rt) or rt <= 0:
             raise ValueError('判断時間が記録範囲外です。')
         with self.transaction(code) as (db,s):
             p = self.player(s,token)
             if (s['phase'],s['stage'],s['game'],s['turn']) != ('decision',stage,game,turn):
                 raise ValueError('画面が更新されています。再度確認してください。')
+            if rt > s['durations']['decision']:
+                raise ValueError('判断時間が記録範囲外です。')
             if now >= s['deadline']:
                 self.event(db,s,'late_submission',{'player_id':p['id'],'turn':turn},now)
                 return False
@@ -205,6 +224,10 @@ class Experiment:
             record = dict(session_id=s['id'],stage=s['stage'],game=s['game'],period=s['turn'],
                 player_id=p['id'],player_number=p['number'],is_bot=p['bot'],
                 participant_label=p.get('label',f"P{p['number']:02}"),record_status='finalized',
+                timing_profile=s.get('timing_profile','legacy'),
+                decision_duration_seconds=s['durations']['decision'],
+                result_duration_seconds=s['durations']['result'],rest_duration_seconds=s['durations']['rest'],
+                protocol_version=s.get('protocol_version','legacy-15s'),
                 intent_choice=c['choice'] if c['source']=='participant' else None,
                 executed_choice=c['choice'],choice_source=c['source'],response_time=rt,
                 received_at=c['received'],decision_deadline=s['deadline'],result=result,
@@ -283,6 +306,10 @@ class Experiment:
                         player_id=p['id'],player_number=p['number'],is_bot=p['bot'],
                         participant_label=p.get('label',f"P{p['number']:02}"),
                         record_status='aborted_before_result',
+                        timing_profile=s.get('timing_profile','legacy'),
+                        decision_duration_seconds=s['durations']['decision'],
+                        result_duration_seconds=s['durations']['result'],rest_duration_seconds=s['durations']['rest'],
+                        protocol_version=s.get('protocol_version','legacy-15s'),
                         intent_choice=c['choice'] if c and c['source']=='participant' else None,
                         executed_choice=None,choice_source=c['source'] if c else 'not_submitted_at_stop',
                         response_time=c['rt'] if c else None,received_at=c['received'] if c else None,
@@ -329,7 +356,7 @@ class Experiment:
             p=self.player(s,token)
             if (s['phase'],s['stage'],s['game'],s['turn']) != ('result',stage,game,turn) or now>=s['deadline']:
                 raise ValueError('確認の受付時間を過ぎています。')
-            if not isinstance(ct,(int,float)) or not 0<=ct<=15 or ct>now-s['phase_started']+.5:
+            if type(ct) not in (int,float) or not math.isfinite(ct) or not 0<=ct<=s['durations']['result'] or ct>now-s['phase_started']+.5:
                 raise ValueError('確認時間が記録範囲外です。')
             row=db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
                            (s['id'],stage,game,turn,p['id'])).fetchone()
@@ -340,7 +367,14 @@ class Experiment:
                            (json.dumps(record),s['id'],stage,game,turn,p['id']))
 
     def view(self, code, token, now=None):
-        with self.transaction(code) as (db,s):
+        # Polling is read-only. A WAL snapshot keeps state and result consistent
+        # without taking a write lock or rewriting the whole session on every poll.
+        with self.connection() as db:
+            db.execute('BEGIN')
+            stored=db.execute('SELECT state FROM sessions WHERE code=?',(code,)).fetchone()
+            if not stored:
+                raise ValueError('参加コードが見つかりません。')
+            s=json.loads(stored['state'])
             p=self.player(s,token)
             row=db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
                            (s['id'],s['stage'],s['game'],s['turn'],p['id'])).fetchone()
@@ -361,6 +395,7 @@ class Experiment:
                     summary=dict(rank=final['rank_after'],wealth=final['wealth_after'],players=8)
             return dict(code=code,mode=s['mode'],phase=s['phase'],stage=s['stage'],game=s['game'],
                 turn=s['turn'],deadline=s['deadline'],server_time=time.time() if now is None else now,
+                durations=s['durations'],timing_profile=s.get('timing_profile','legacy'),
                 player_number=p['number'],wealth=p['wealth'],ready=p['ready'],
                 joined=len(s['players']),submitted=p['id'] in s['choices'],
                 published_distribution=self.distribution(p['published']),published_turn=p['published_turn'],
@@ -373,7 +408,9 @@ class Experiment:
             for row in db.execute('SELECT state FROM sessions ORDER BY rowid DESC'):
                 s=json.loads(row[0]); n=db.execute('SELECT count(*) FROM logs WHERE session_id=?',(s['id'],)).fetchone()[0]
                 result.append({k:s[k] for k in ['id','code','created','mode','phase','stage','game','turn','rt_feedback']}
-                              | {'rows':n,'participants':sum(not p['bot'] for p in s['players'])})
+                              | {'rows':n,'participants':sum(not p['bot'] for p in s['players']),
+                                 'durations':s['durations'],'timing_profile':s.get('timing_profile','legacy'),
+                                 'sound_notifications':s.get('sound_notifications',False)})
             return result
 
     def records(self, session_id):

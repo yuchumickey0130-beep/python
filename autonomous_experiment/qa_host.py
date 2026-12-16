@@ -7,8 +7,8 @@ from server import make_server
 
 
 class QAExperiment(Experiment):
-    def create(self, mode='human', rt_feedback=False, now=None, durations=None):
-        return super().create(mode,rt_feedback,now,dict(decision=3,result=2,rest=1))
+    def create(self, mode='human', rt_feedback=False, now=None, durations=None, **kwargs):
+        return super().create(mode,rt_feedback,now,dict(decision=3,result=2,rest=1),**kwargs)
 
 
 if __name__=='__main__':

@@ -8,6 +8,7 @@ from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server as
 
 from engine import Experiment
 from webapp import ExperimentApp
+from chimes import PhaseChimes
 
 
 def data_path():
@@ -29,10 +30,12 @@ def make_server(engine, password, host='127.0.0.1', port=8502):
 
 
 def start_scheduler(engine, stop):
+    cues=PhaseChimes(engine)
     def scheduler():
         while not stop.wait(.25):
             try:
                 engine.tick()
+                cues.poll()
             except Exception:
                 print('進行処理でエラーが発生しました。ホスト側の確認が必要です。', flush=True)
     worker = threading.Thread(target=scheduler, daemon=True)

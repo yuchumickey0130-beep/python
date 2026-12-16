@@ -1,0 +1,27 @@
+/* Streamlit v1 component protocol; serialize requests so clicks cannot be lost to polling. */
+(()=>{
+  let active=null,ready=false,serial=0,resume=null;
+  const queue=[],boot=crypto.randomUUID();
+  const send=(type,fields={})=>parent.postMessage({isStreamlitMessage:true,type,...fields},'*');
+  const transmit=()=>{active.attempt++;active.sentAt=Date.now();send('streamlit:setComponentValue',{value:{...active.message,attempt:active.attempt},dataType:'json'});};
+  const flush=()=>{if(!ready||active||!queue.length)return;active=queue.shift();transmit();};
+  window.experimentBridge=(path,data=null,token='')=>new Promise((resolve,reject)=>{
+    queue.push({message:{id:boot+':'+(++serial),path,data,token},resolve,reject,attempt:0,sentAt:0});flush();
+  });
+  let height=0;
+  const resize=()=>{const next=Math.max(500,document.documentElement.scrollHeight);if(Math.abs(next-height)>2){height=next;send('streamlit:setFrameHeight',{height:next});}};
+  window.addEventListener('message',event=>{
+    if(event.source!==parent||event.data?.type!=='streamlit:render')return;
+    ready=false;const response=event.data.args?.response;
+    if(active&&response?.id===active.message.id){const completed=active;active=null;completed.resolve(response);}
+    clearTimeout(resume);resume=setTimeout(()=>{ready=true;flush();},100);
+    height=0;resize();
+  });
+  setInterval(()=>{if(active&&ready&&Date.now()-active.sentAt>=2000)transmit();},500);
+  window.addEventListener('DOMContentLoaded',()=>{
+    const sound=document.getElementById('phase-sound');
+    if(sound){const row=sound.closest('p');row.hidden=true;row.nextElementSibling.hidden=true;}
+    send('streamlit:componentReady',{apiVersion:1});
+    new ResizeObserver(resize).observe(document.body);resize();
+  });
+})();

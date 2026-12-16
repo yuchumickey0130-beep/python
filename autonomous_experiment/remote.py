@@ -109,7 +109,11 @@ class Tunnel:
 
     def origin_from_line(self, line):
         match = self.url_pattern.search(line)
-        return match[0] if match else None
+        # Error diagnostics also contain https://api.trycloudflare.com/tunnel.
+        # That is a control API, never a participant URL.
+        if match and match[0] not in ('https://api.trycloudflare.com', 'https://www.trycloudflare.com'):
+            return match[0]
+        return None
 
     def wait_url(self, timeout=60):
         deadline = time.monotonic() + timeout

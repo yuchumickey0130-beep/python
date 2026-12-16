@@ -32,6 +32,7 @@ def request(base, path, data=None, token=''):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--provider', choices=('cloudflare', 'localhost-run'), default='cloudflare')
+    parser.add_argument('--browser-fixture',type=Path,help='Keep synthetic HTTPS fixture alive for external-browser QA')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='investment-remote-qa-') as folder:
         password = secrets.token_urlsafe(24)
@@ -48,8 +49,26 @@ def main():
             tunnel = open_tunnel(f'http://127.0.0.1:{public.effective_port}', args.provider)
             origin = tunnel.wait_url()
             app.set_public_origin(origin)
+            if args.browser_fixture:
+                local_base=f'http://127.0.0.1:{local.effective_port}'
+                status,auth=request(local_base,'/api/admin/login',{'password':password})
+                assert status==200
+                status,room=request(local_base,'/api/admin/create',{'mode':'bot','timing_profile':'quick'},auth['token'])
+                assert status==200
+                args.browser_fixture.parent.mkdir(parents=True,exist_ok=True)
+                args.browser_fixture.write_text(json.dumps(dict(origin=origin,code=room['code'])),encoding='utf-8')
+                print(json.dumps(dict(origin=origin,code=room['code'],synthetic_fixture=True)),flush=True)
+                deadline=time.monotonic()+180
+                done=args.browser_fixture.with_suffix('.done')
+                while time.monotonic()<deadline and not done.exists():
+                    time.sleep(.25)
+                sessions=engine.sessions();rows=engine.records(sessions[0]['id'])
+                print(json.dumps(dict(browser_signalled_done=done.exists(),saved_rows=len(rows),
+                    human_rows=sum(not r['is_bot'] for r in rows))),flush=True)
+                return
             diagnostic = None
-            for attempt in range(5):
+            # New public hostnames can need time to propagate through DNS.
+            for attempt in range(25):
                 try:
                     diagnostic = request(origin, '/')
                     if diagnostic[0] == 200:

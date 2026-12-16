@@ -4,6 +4,11 @@ __pycache__/
 
 # SQLite database
 *.db
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+**/.streamlit/secrets.toml
 
 # Generated simulation data
 simulation_*.csv

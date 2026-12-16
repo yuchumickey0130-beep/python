@@ -99,8 +99,14 @@ class ExperimentApp:
             return 200, {'token': token}
         if path.startswith('/api/admin/'):
             self.admin(env)
+        if path == '/api/admin/logout':
+            with self.lock:
+                self.admin_tokens.pop(token,None)
+            return 200, {'ok':True}
         if path == '/api/admin/create':
-            return 200, {'code': engine.create(data.get('mode', 'human'), data.get('rt_feedback', False))}
+            return 200, {'code': engine.create(data.get('mode', 'human'), data.get('rt_feedback', False),
+                timing_profile=data.get('timing_profile','standard'),
+                sound_notifications=data.get('sound_notifications',False))}
         if path == '/api/admin/stop':
             engine.stop(data['code'], administrator=True)
         elif path == '/api/join':
