@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 TIMING_PROFILES = {
+    'pilot20': dict(decision=20, result=15, rest=120),
     'standard': dict(decision=60, result=15, rest=120),
     'quick': dict(decision=5, result=5, rest=5),
 }
@@ -71,7 +72,7 @@ class Experiment:
                     json.dumps(detail or {}, ensure_ascii=False)))
 
     def create(self, mode='human', rt_feedback=False, now=None, durations=None,
-               timing_profile='standard', sound_notifications=False):
+               timing_profile='pilot20', sound_notifications=False):
         if mode not in ('human', 'bot'):
             raise ValueError('不明な実験モードです。')
         if timing_profile not in TIMING_PROFILES:
@@ -89,7 +90,7 @@ class Experiment:
                  created=now, mode=mode, rt_feedback=bool(rt_feedback), phase='lobby',
                  stage='practice', game=0, turn=1, deadline=None, players=[], choices={},
                  durations=selected, timing_profile=timing_profile if durations is None else 'custom',
-                 protocol_version='fixed-time-20261215',sound_notifications=sound_notifications,games=3,
+                 protocol_version='fixed-time-20261216',sound_notifications=sound_notifications,games=3,
                  interrupted_reason=None)
         if mode == 'bot':
             s['players'] = [self.new_player(i+2, bot=True) for i in range(7)]

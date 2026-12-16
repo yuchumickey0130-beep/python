@@ -37,8 +37,22 @@ class TimingTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.engine.confirm_result(code,token,0,1,'practice',6,now=9)
         self.engine.tick(now=10);self.assertEqual(self.engine.view(code,token)['turn'],2)
 
+    def test_new_default_is_twenty_seconds_then_fifteen_seconds_result(self):
+        code=self.engine.create('bot',now=0);token=self.engine.join(code)
+        self.engine.ready(code,token,now=0)
+        self.assertEqual(self.engine.view(code,token)['deadline'],20)
+        with self.assertRaises(ValueError):self.engine.submit(code,token,0,1,'practice',1,21,now=19)
+        self.engine.submit(code,token,0,1,'practice',1,19,now=19)
+        self.engine.tick(now=19.99);self.assertEqual(self.engine.view(code,token)['phase'],'decision')
+        self.engine.tick(now=20);self.assertEqual(self.engine.view(code,token)['deadline'],35)
+        self.engine.tick(now=34.99);self.assertEqual(self.engine.view(code,token)['phase'],'result')
+        self.engine.tick(now=35);self.assertEqual(self.engine.view(code,token)['turn'],2)
+        records=self.engine.records(self.engine.sessions()[0]['id'])
+        self.assertTrue(all(r['timing_profile']=='pilot20' and r['decision_duration_seconds']==20
+                            and r['result_duration_seconds']==15 for r in records))
+
     def test_eight_people_finish_three_games_in_both_profiles_without_admin(self):
-        for profile in ['standard','quick']:
+        for profile in ['pilot20','standard','quick']:
             code=self.engine.create('human',now=0,timing_profile=profile)
             tokens=[self.engine.join(code,f'QA{i}') for i in range(8)]
             for token in tokens:self.engine.ready(code,token,now=0)
@@ -95,8 +109,9 @@ class TimingTests(unittest.TestCase):
     def test_profile_is_per_session_and_previous_sessions_are_not_retimed(self):
         old=self.engine.create('bot',durations=dict(decision=15,result=15,rest=120))
         new=self.engine.create('bot');quick=self.engine.create('bot',timing_profile='quick')
+        long=self.engine.create('bot',timing_profile='standard')
         sessions={s['code']:s for s in self.engine.sessions()}
-        self.assertEqual([sessions[c]['durations']['decision'] for c in [old,new,quick]],[15,60,5])
+        self.assertEqual([sessions[c]['durations']['decision'] for c in [old,new,quick,long]],[15,20,5,60])
 
     def test_api_profile_selection_logout_and_fresh_login_share_saved_records(self):
         app=ExperimentApp(self.engine,'synthetic-test-password')
@@ -112,6 +127,11 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(req('/api/admin/create',{'mode':'bot'},token)[0],403)
         status,new=req('/api/admin/login',{'password':'synthetic-test-password'});self.assertEqual(status,200)
         self.assertNotEqual(new['token'],token);self.assertEqual(len(self.engine.sessions()),1)
+        status,created=req('/api/admin/create',{'mode':'bot'},new['token'])
+        self.assertEqual(status,200)
+        saved=next(s for s in self.engine.sessions() if s['code']==created['code'])
+        self.assertEqual(saved['timing_profile'],'pilot20')
+        self.assertEqual(saved['durations'],dict(decision=20,result=15,rest=120))
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -105,7 +105,7 @@ class ExperimentApp:
             return 200, {'ok':True}
         if path == '/api/admin/create':
             return 200, {'code': engine.create(data.get('mode', 'human'), data.get('rt_feedback', False),
-                timing_profile=data.get('timing_profile','standard'),
+                timing_profile=data.get('timing_profile','pilot20'),
                 sound_notifications=data.get('sound_notifications',False))}
         if path == '/api/admin/stop':
             engine.stop(data['code'], administrator=True)
