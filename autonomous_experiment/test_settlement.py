@@ -55,7 +55,7 @@ class SettlementTests(unittest.TestCase):
         self.enter_main()
         self.finish_game()
         counts=[0,1,2,3,4,5,6,8]
-        amounts=[3000,1500,1000,0,400,500,600,800]
+        amounts=[3000,1500,1000,0,200,300,420,640]
         for i in range(8):
             summary=self.state(i)['game_summary']
             self.assertEqual(summary['rank'],i+1)
@@ -71,7 +71,7 @@ class SettlementTests(unittest.TestCase):
         rows=list(csv.DictReader(io.StringIO(reopened.export_csv(sid).decode('utf-8-sig'))))
         last=[r for r in rows if r['stage']=='main' and r['period']=='16' and r['participant_label']=='R'][0]
         self.assertEqual(last['game_investment_count'],'8')
-        self.assertEqual(json.loads(last['hypothetical_settlement'])['amount_yen'],800)
+        self.assertEqual(json.loads(last['hypothetical_settlement'])['amount_yen'],640)
         # No group member IDs, readiness labels, or investment histories leak via participant state.
         self.assertNotIn('unready_participants',self.state())
         self.assertNotIn('players',self.state())
@@ -83,7 +83,7 @@ class SettlementTests(unittest.TestCase):
             s=self.state(i)['game_summary']
             self.assertEqual(s['rank'],3)
             self.assertEqual(s['settlement']['amount_yen'],1000)
-        for i,amount in ((4,400),(5,500)):
+        for i,amount in ((4,200),(5,250)):
             s=self.state(i)['game_summary']
             self.assertEqual(s['rank'],5)
             self.assertEqual(s['settlement']['kind'],'fine')
@@ -150,6 +150,31 @@ class SettlementTests(unittest.TestCase):
         self.finish_game()
         self.assertIsNone(self.state()['game_summary']['settlement'])
         self.assertIsNone(self.state()['settlement_rule'])
+
+    def test_previous_flat_fine_room_keeps_its_original_rule(self):
+        with self.engine.transaction(self.code) as (_,s):
+            s['settlement_rule']='rank-reward-fine-20261221'
+        self.enter_main()
+        self.finish_game()
+        summary=self.state(7)['game_summary']
+        self.assertEqual(summary['investment_count'],8)
+        self.assertEqual(summary['settlement']['amount_yen'],800)
+        self.assertEqual(summary['settlement']['fine_rank_multiplier'],1)
+
+    def test_sixteen_investments_in_eighth_place_have_maximum_fine_1280(self):
+        self.enter_main()
+        for _ in range(15):
+            self.play([1]*8)
+        with self.engine.transaction(self.code) as (_,s):
+            s['players'][-1]['wealth']=1.
+        self.play([1]*8,advance_result=False)
+        summary=self.state(7)['game_summary']
+        self.assertEqual(summary['rank'],8)
+        self.assertEqual(summary['investment_count'],16)
+        self.assertEqual(summary['settlement']['amount_yen'],1280)
+        self.assertEqual(summary['settlement']['fine_unit_yen'],10)
+        self.assertEqual(summary['settlement']['fine_rank_multiplier'],8)
+        self.assertEqual(summary['settlement']['fine_per_investment_yen'],80)
 
 
 if __name__=='__main__':

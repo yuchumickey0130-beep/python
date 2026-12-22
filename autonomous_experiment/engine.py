@@ -17,10 +17,12 @@ TIMING_PROFILES = {
     'standard': dict(decision=60, result=15, rest=120),
     'quick': dict(decision=5, result=5, rest=5),
 }
-SETTLEMENT_RULE = 'rank-reward-fine-20261221'
+SETTLEMENT_RULE = 'rank-weighted-fine-20261222'
 SETTLEMENT_RULES = {
+    'rank-reward-fine-20261221': dict(rewards={1:3000,2:1500,3:1000}, fine_from_rank=5,
+                                    fine_per_investment=100),
     SETTLEMENT_RULE: dict(rewards={1:3000,2:1500,3:1000}, fine_from_rank=5,
-                          fine_per_investment=100),
+                          fine_per_investment=10,rank_weighted=True),
 }
 
 
@@ -29,15 +31,19 @@ def hypothetical_settlement(rule, rank, investments):
     settings = SETTLEMENT_RULES.get(rule)
     if settings is None:
         return None
+    multiplier=rank if settings.get('rank_weighted') else 1
+    fine_per_investment=settings['fine_per_investment']*multiplier
     if rank in settings['rewards']:
         kind, amount = 'reward', settings['rewards'][rank]
     elif rank >= settings['fine_from_rank']:
-        kind, amount = 'fine', investments * settings['fine_per_investment']
+        kind, amount = 'fine', investments * fine_per_investment
     else:
         kind, amount = 'none', 0
     return dict(rule=rule,kind=kind,amount_yen=amount,
                 signed_amount_yen=-amount if kind=='fine' else amount,
-                fine_per_investment_yen=settings['fine_per_investment'],hypothetical_only=True)
+                fine_per_investment_yen=fine_per_investment,
+                fine_unit_yen=settings['fine_per_investment'],fine_rank_multiplier=multiplier,
+                hypothetical_only=True)
 
 
 def digest(value):
