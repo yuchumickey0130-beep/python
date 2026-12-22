@@ -17,6 +17,27 @@ TIMING_PROFILES = {
     'standard': dict(decision=60, result=15, rest=120),
     'quick': dict(decision=5, result=5, rest=5),
 }
+SETTLEMENT_RULE = 'rank-reward-fine-20261221'
+SETTLEMENT_RULES = {
+    SETTLEMENT_RULE: dict(rewards={1:3000,2:1500,3:1000}, fine_from_rank=5,
+                          fine_per_investment=100),
+}
+
+
+def hypothetical_settlement(rule, rank, investments):
+    """Imagined yen only; never change point wealth or create an actual payment."""
+    settings = SETTLEMENT_RULES.get(rule)
+    if settings is None:
+        return None
+    if rank in settings['rewards']:
+        kind, amount = 'reward', settings['rewards'][rank]
+    elif rank >= settings['fine_from_rank']:
+        kind, amount = 'fine', investments * settings['fine_per_investment']
+    else:
+        kind, amount = 'none', 0
+    return dict(rule=rule,kind=kind,amount_yen=amount,
+                signed_amount_yen=-amount if kind=='fine' else amount,
+                fine_per_investment_yen=settings['fine_per_investment'],hypothetical_only=True)
 
 
 def digest(value):
@@ -91,6 +112,7 @@ class Experiment:
                  stage='practice', game=0, turn=1, deadline=None, players=[], choices={},
                  durations=selected, timing_profile=timing_profile if durations is None else 'custom',
                  protocol_version='fixed-time-20261216',sound_notifications=sound_notifications,games=3,
+                 settlement_rule=SETTLEMENT_RULE,
                  interrupted_reason=None)
         if mode == 'bot':
             s['players'] = [self.new_player(i+2, bot=True) for i in range(7)]
@@ -98,7 +120,8 @@ class Experiment:
             db.execute('INSERT INTO sessions VALUES(?,?,?)',
                        (s['id'], code, json.dumps(s, ensure_ascii=False)))
             self.event(db, s, 'created', {'mode':mode,'durations':selected,
-                'timing_profile':s['timing_profile'],'sound_notifications':sound_notifications}, now)
+                'timing_profile':s['timing_profile'],'sound_notifications':sound_notifications,
+                'settlement_rule':s['settlement_rule']}, now)
         return code
 
     @staticmethod
@@ -229,6 +252,7 @@ class Experiment:
                 decision_duration_seconds=s['durations']['decision'],
                 result_duration_seconds=s['durations']['result'],rest_duration_seconds=s['durations']['rest'],
                 protocol_version=s.get('protocol_version','legacy-15s'),
+                settlement_rule=s.get('settlement_rule'),
                 intent_choice=c['choice'] if c['source']=='participant' else None,
                 executed_choice=c['choice'],choice_source=c['source'],response_time=rt,
                 received_at=c['received'],decision_deadline=s['deadline'],result=result,
@@ -247,6 +271,15 @@ class Experiment:
                 (s['id'],s['stage'],s['game'],s['turn'],p['id'])).fetchone()
             record = json.loads(row[0]); record['group_wealths_after']=after
             record['rank_after']=1+sum(w>p['wealth'] for w in after)
+            if s['stage']=='main' and s['turn']==16 and s.get('settlement_rule'):
+                game_records=[json.loads(r[0]) for r in db.execute(
+                    'SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=?',
+                    (s['id'],'main',s['game'],p['id']))]
+                record['game_investment_count']=sum(
+                    r.get('record_status')=='finalized' and r.get('executed_choice')==1
+                    for r in game_records)
+                record['hypothetical_settlement']=hypothetical_settlement(
+                    s['settlement_rule'],record['rank_after'],record['game_investment_count'])
             db.execute('UPDATE logs SET record=? WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
                 (json.dumps(record),s['id'],s['stage'],s['game'],s['turn'],p['id']))
             if s['turn'] in p['schedule']:
@@ -311,6 +344,7 @@ class Experiment:
                         decision_duration_seconds=s['durations']['decision'],
                         result_duration_seconds=s['durations']['result'],rest_duration_seconds=s['durations']['rest'],
                         protocol_version=s.get('protocol_version','legacy-15s'),
+                        settlement_rule=s.get('settlement_rule'),
                         intent_choice=c['choice'] if c and c['source']=='participant' else None,
                         executed_choice=None,choice_source=c['source'] if c else 'not_submitted_at_stop',
                         response_time=c['rt'] if c else None,received_at=c['received'] if c else None,
@@ -393,10 +427,13 @@ class Experiment:
             if summary_row:
                 final=json.loads(summary_row[0])
                 if final.get('rank_after') is not None:
-                    summary=dict(rank=final['rank_after'],wealth=final['wealth_after'],players=8)
+                    summary=dict(rank=final['rank_after'],wealth=final['wealth_after'],players=8,
+                                 investment_count=final.get('game_investment_count'),
+                                 settlement=final.get('hypothetical_settlement'))
             return dict(code=code,mode=s['mode'],phase=s['phase'],stage=s['stage'],game=s['game'],
                 turn=s['turn'],deadline=s['deadline'],server_time=time.time() if now is None else now,
                 durations=s['durations'],timing_profile=s.get('timing_profile','legacy'),
+                settlement_rule=s.get('settlement_rule'),
                 player_number=p['number'],wealth=p['wealth'],ready=p['ready'],
                 joined=len(s['players']),submitted=p['id'] in s['choices'],
                 published_distribution=self.distribution(p['published']),published_turn=p['published_turn'],
@@ -411,7 +448,14 @@ class Experiment:
                 result.append({k:s[k] for k in ['id','code','created','mode','phase','stage','game','turn','rt_feedback']}
                               | {'rows':n,'participants':sum(not p['bot'] for p in s['players']),
                                  'durations':s['durations'],'timing_profile':s.get('timing_profile','legacy'),
-                                 'sound_notifications':s.get('sound_notifications',False)})
+                                 'sound_notifications':s.get('sound_notifications',False),
+                                 'server_time':time.time(),'deadline':s['deadline'],
+                                 'ready_count':sum(not p['bot'] and p['ready'] for p in s['players']),
+                                 'expected_participants':1 if s['mode']=='bot' else 8,
+                                 'unready_participants':[
+                                     p.get('label',f"P{p['number']:02}") for p in s['players']
+                                     if not p['bot'] and not p['ready']],
+                                 'settlement_rule':s.get('settlement_rule')})
             return result
 
     def records(self, session_id):
