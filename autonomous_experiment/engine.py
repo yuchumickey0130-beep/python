@@ -433,7 +433,21 @@ class Experiment(FollowupMixin):
     def tick(self, now=None):
         now = time.time() if now is None else now
         with self.connection() as db:
-            codes = [r[0] for r in db.execute('SELECT code FROM sessions')]
+            if self.database_url:
+                # Fetch only states needing advancement. Finished/paused studies
+                # must not be fetched and rewritten four times per second.
+                query="""SELECT code FROM sessions WHERE
+                    (state::jsonb->>'phase' IN ('decision','result') AND
+                     (CAST(state::jsonb->>'deadline' AS DOUBLE PRECISION)<=? OR
+                      (state::jsonb->>'study_id' IS NOT NULL AND
+                       CAST(state::jsonb->>'last_seen' AS DOUBLE PRECISION)<?))) OR
+                    (state::jsonb->>'phase'='break' AND
+                     CAST(state::jsonb->>'deadline' AS DOUBLE PRECISION)<=? AND
+                     NOT EXISTS (SELECT 1 FROM jsonb_array_elements(state::jsonb->'players') p
+                                 WHERE NOT COALESCE((p->>'ready')::boolean,false)))"""
+                codes=[r[0] for r in db.execute(query,(now,now-15,now))]
+            else:
+                codes = [r[0] for r in db.execute('SELECT code FROM sessions')]
         for code in codes:
             with self.transaction(code) as (db,s): self.advance(db,s,now)
 

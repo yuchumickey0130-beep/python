@@ -5,6 +5,7 @@ from engine import Experiment
 from storage import Postgres
 from webapp import ExperimentApp
 from streamlit_bridge import dispatch_message
+from server import start_scheduler
 
 
 class PrivateStorageTests(unittest.TestCase):
@@ -37,6 +38,16 @@ class PrivateStorageTests(unittest.TestCase):
         response=dispatch_message(app,dict(id='2',path='/api/admin/followup/create',data={},token=login['body']['token']))
         self.assertEqual(response['status'],400)
         engine.create_followup_study.assert_not_called()
+
+    def test_cloud_scheduler_works_without_event_read_permissions(self):
+        engine=MagicMock();stop=MagicMock()
+        stop.wait.side_effect=[False,True]
+        with patch('server.PhaseChimes',side_effect=AssertionError('Cloud must not read the cue event stream')):
+            worker=start_scheduler(engine,stop,enable_chimes=False)
+            worker.join(timeout=2)
+        self.assertFalse(worker.is_alive())
+        engine.tick.assert_called_once_with()
+        engine.connection.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()

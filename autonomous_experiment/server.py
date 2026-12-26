@@ -31,13 +31,13 @@ def make_server(engine, password, host='127.0.0.1', port=8502):
     return wsgi_server(host, port, ExperimentApp(engine, password), ThreadedServer, QuietHandler)
 
 
-def start_scheduler(engine, stop):
-    cues=PhaseChimes(engine)
+def start_scheduler(engine, stop, enable_chimes=True):
+    cues=PhaseChimes(engine) if enable_chimes else None
     def scheduler():
         while not stop.wait(.25):
             try:
                 engine.tick()
-                cues.poll()
+                if cues is not None:cues.poll()
             except Exception:
                 print('進行処理でエラーが発生しました。ホスト側の確認が必要です。', flush=True)
     worker = threading.Thread(target=scheduler, daemon=True)

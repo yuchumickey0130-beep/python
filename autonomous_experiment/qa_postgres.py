@@ -80,11 +80,18 @@ def run(credentials,output):
     rows=engine.records(row[0])
     assert len(rows)==264
     assert all(r['profile_version']=='SYNTHETIC-QA' for r in rows)
+    with engine.connection() as db:
+        before_idle=db.execute('SELECT ctid::text FROM sessions WHERE code=?',(code,)).fetchone()[0]
+    engine.tick(now=deadline+3600)
+    with engine.connection() as db:
+        after_idle=db.execute('SELECT ctid::text FROM sessions WHERE code=?',(code,)).fetchone()[0]
+    assert before_idle==after_idle
     with psycopg.connect(url,connect_timeout=10,prepare_threshold=None) as db:
         result=db.execute("SELECT current_user,has_schema_privilege(current_user,'investment_private','CREATE'),has_table_privilege(current_user,'investment_private.logs','DELETE')").fetchone()
     report=dict(study_id=study,session_id=row[0],synthetic_only=True,rows=len(rows),games=3,
         interrupted_turn_resumed=True,phase=view['phase'],user=result[0],can_create=result[1],can_delete=result[2],
         production_profiles_used=False,questionnaire_created=False)
+    report['finished_session_not_rewritten_by_idle_tick']=True
     Path(output).parent.mkdir(parents=True,exist_ok=True)
     Path(output).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps(report,ensure_ascii=False),flush=True)
