@@ -7,3 +7,5 @@ __pycache__/
 .env.*
 exports/
 tools/
+*.private.json
+invitation_links*

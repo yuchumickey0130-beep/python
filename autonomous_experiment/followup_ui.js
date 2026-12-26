@@ -1,0 +1,103 @@
+/* Researcher-configured study UI. Individual models never enter this file. */
+window.followupUI=(()=>{
+  let launch=null,presenceBusy=false;
+  const phases=new Set(['setup_primary','setup_profile','game_setup','followup_games_finished','paused']);
+  const criteria=['なし','直前人数','直前成否','公開順位','公開首位差','公開からの経過','次の公開まで','投資履歴'];
+  const goals=['固定しない','到達資産','１位','上位４位','最下位回避','最大罰金'];
+  const options=(values,selected)=>values.map(v=>`<option value="${esc(v)}"${v===selected?' selected':''}>${esc(v)}</option>`).join('');
+  const number=(id,value,min=0,max=100000)=>`<input id="${id}" type="number" min="${min}" max="${max}" value="${esc(value??'')}" style="width:100%;padding:8px;margin:6px 0 12px">`;
+  const select=(id,values,value)=>`<select id="${id}">${options(values,value)}</select>`;
+  function criterion(prefix,value={key:'なし'}){
+    return `<fieldset style="border:1px solid #e6e9ef;border-radius:8px;padding:12px;margin-bottom:16px"><legend>${prefix.endsWith('main')?'主基準':'副基準'}</legend>
+      <label>判断に使う情報${select(prefix+'-key',criteria,value.key)}</label>
+      <div id="${prefix}-numeric"><div class="columns"><label>基準値${number(prefix+'-threshold',value.threshold??4)}</label><label>比較${select(prefix+'-operator',['以上','以下'],value.operator||'以上')}</label></div></div>
+      <div id="${prefix}-outcome"><label>直前の結果${select(prefix+'-result',['成功','失敗'],value.result||'成功')}</label></div>
+      <div id="${prefix}-history"><label>判定方法${select(prefix+'-method',['直近の連続回数','累積投資率80％以上／20％以下'],value.method==='rate'?'累積投資率80％以上／20％以下':'直近の連続回数')}</label><div id="${prefix}-length-row"><label>連続回数${number(prefix+'-length',value.length??3,1,16)}</label></div><label>条件${select(prefix+'-trend',['投資傾向','非投資傾向'],value.trend||'投資傾向')}</label><p class="caption">連続回数は直近の選択を使います。累積割合はこのゲームの過去の全選択を使い、20〜80％の間は傾向の判定を保留します。</p></div>
+      <div id="${prefix}-action-row"><label>条件に当てはまるときの方針${select(prefix+'-action',['確認のみ','投資','非投資'],value.action||'確認のみ')}</label></div></fieldset>`;
+  }
+  function bindCriterion(prefix){
+    function update(){const key=$(prefix+'-key').value;$(prefix+'-numeric').hidden=!['直前人数','公開順位','公開首位差','公開からの経過','次の公開まで'].includes(key);$(prefix+'-outcome').hidden=key!=='直前成否';$(prefix+'-history').hidden=key!=='投資履歴';$(prefix+'-action-row').hidden=key==='なし';$(prefix+'-length-row').hidden=$(prefix+'-method').value!=='直近の連続回数';}
+    $(prefix+'-key').onchange=update;$(prefix+'-method').onchange=update;update();
+  }
+  function readCriterion(prefix){
+    const key=$(prefix+'-key').value;
+    return {key,action:$(prefix+'-action').value,threshold:Number($(prefix+'-threshold').value),operator:$(prefix+'-operator').value,
+      result:$(prefix+'-result').value,trend:$(prefix+'-trend').value,method:$(prefix+'-method').value==='直近の連続回数'?'streak':'rate',length:Number($(prefix+'-length').value)};
+  }
+  function settings(prefix,value,secondary=true){
+    return `<label>今回の目標${select(prefix+'-goal',goals,value.goal)}</label><div id="${prefix}-target-row"><label>到達したい資産（ポイント）${number(prefix+'-target',value.target||'')}</label></div><div id="${prefix}-budget-row"><label>想定罰金の予算額（円）${number(prefix+'-budget',value.goal==='最大罰金'?value.budget:'')}</label></div>${criterion(prefix+'-main',value.main)}${secondary?criterion(prefix+'-secondary',value.secondary):''}`;
+  }
+  function bindSettings(prefix,secondary=true){
+    const update=()=>{$(prefix+'-target-row').hidden=$(prefix+'-goal').value!=='到達資産';$(prefix+'-budget-row').hidden=$(prefix+'-goal').value!=='最大罰金';};
+    $(prefix+'-goal').onchange=update;update();bindCriterion(prefix+'-main');if(secondary)bindCriterion(prefix+'-secondary');
+  }
+  function readSettings(prefix,secondary=true){
+    const goal=$(prefix+'-goal').value;
+    if(goal==='到達資産'&&!$(prefix+'-target').value)throw Error('目標額を入力してください。');
+    if(goal==='最大罰金'&&!$(prefix+'-budget').value)throw Error('予算額を入力してください。０円も設定できます。');
+    return {goal,target:Number($(prefix+'-target').value),budget:Number($(prefix+'-budget').value),main:readCriterion(prefix+'-main'),secondary:secondary?readCriterion(prefix+'-secondary'):{key:'なし'}};
+  }
+  function condition(s){
+    return `<h3>ゲーム ${s.game}/3：${esc(s.condition_name)}</h3><p>このゲームは${s.main_turns}ターンです。４人以下の投資では全員成功、５人以上では４人が成功します。</p><p>各ゲームは500ポイントから始まります。投資額はその時点の資産の10％です。500ポイントなら、非投資で550、投資成功で580、失敗では500になります。</p><p>判断は最大60秒です。まず仮選択して支援を確認し、「この内容で確定する」を押すとすぐ結果へ進みます。締切時は最後の仮選択を採用し、未選択なら非投資になります。結果は15秒表示します。</p><details><summary>今回の成功抽選</summary><table><tr><th>投資人数（あなたを含む）</th><th>あなたの成功確率</th></tr>${s.condition_table.map(r=>`<tr><td>${r.n}人</td><td>約${(r.human*100).toFixed(1)}％</td></tr>`).join('')}</table><p class="caption">投資した場合の確率です。今回の人数は結果が出るまで分かりません。</p></details><p>１〜３位の報酬想定は3,000円・1,500円・1,000円、４位は０円、５〜８位の罰金想定は投資回数×最終順位×10円です。実際のお金の支払いや徴収はありません。</p>`;
+  }
+  function render(s){
+    if(s.phase==='paused')return '<h3>途中の状態を保存しています</h3><p>ここから続けることも、閉じて別の日に再開することもできます。案内リンクと参加者IDはそのまま使えます。</p><button id="resume-followup" class="primary">続きから再開する</button>';
+    if(s.phase==='setup_primary'||s.phase==='game_setup'){
+      const first=s.phase==='setup_primary';return condition(s)+`<hr><h3>${first?'最初に、ご自身の目標と主基準を選んでください':'今回の目標・基準を確認してください'}</h3><p>目標と、選ぶときに重視したい基準は別に設定できます。基準を固定しないこともできます。</p><form id="followup-setup">${settings('setup',s.pending_support_settings||s.support_settings,!first)}<button class="primary" type="submit">${first?'次へ：過去の傾向を確認する':'この設定でゲームを始める'}</button></form>`;
+    }
+    if(s.phase==='setup_profile')return `<h3>過去のデータから見られた傾向の候補</h3><p>モデルが捉えた反応の候補です。実際の判断理由や、変わらない性格を決めるものではありません。合わない説明は採用しなくて構いません。</p><form id="followup-profile">${s.trait_candidates.length?s.trait_candidates.map((c,i)=>`<div class="info"><p>${esc(c.text)}</p><label>ご自身の感覚に近いですか？${select('trait-'+i,['判断できない','合う','一部合う','合わない'],'判断できない')}</label></div>`).join(''):'<p>今回のデータだけでは、安定して説明できる個別の傾向を十分に絞れませんでした。ご自身の目標と基準をもとに支援を使えます。</p>'}<p>ほかに気になる情報があれば、副基準として追加できます。</p>${criterion('profile-secondary',s.support_settings.secondary)}<button type="submit" class="primary">この設定でゲームを始める</button></form>`;
+    if(s.phase==='followup_games_finished')return finalSummary(s)+(s.end_support_messages||[]).map(m=>`<p>${esc(m.text)}</p>`).join('')+'<h3>３ゲームが終了しました</h3><p>記録を保存しました。この画面は閉じて構いません。</p>';
+    return '';
+  }
+  function advice(s){
+    return s.support_messages.length?'<div aria-live="polite">'+s.support_messages.map(m=>`<p data-support-id="${esc(m.id)}">${esc(m.text)}</p>`).join('')+'</div>':'';
+  }
+  function panel(s){
+    if(!s.study_id||phases.has(s.phase)||s.phase==='finished')return '';
+    if(!s.settings_editable)return '<p class="caption">判断基準の変更はロック中です。仮選択後・結果確認中に変更できます。</p>';
+    return `<details id="criteria-editor"><summary>次の判断からの目標・基準を見直す</summary><p>今回表示中の支援には反映せず、次の判断から使います。</p>${s.pending_support_settings?'<p class="success">次の判断からの変更を保存済みです。</p>':''}<form id="criteria-form">${settings('edit',s.pending_support_settings||s.support_settings)}<button type="submit">変更を保存する</button></form></details>`;
+  }
+  function bind(s){
+    const post=async(path,data)=>{await api(path,{code:auth.code,...data},auth.token);key='';await poll();};
+    if($('resume-followup'))$('resume-followup').onclick=()=>act(()=>post('/api/followup/presence',{resume:true}));
+    if($('followup-setup')){bindSettings('setup',s.phase!=='setup_primary');$('followup-setup').onsubmit=e=>{e.preventDefault();act(()=>post('/api/followup/setup',{step:s.phase==='setup_primary'?'primary':'game',answers:{settings:readSettings('setup',s.phase!=='setup_primary')}}))};}
+    if($('followup-profile')){bindCriterion('profile-secondary');$('followup-profile').onsubmit=e=>{e.preventDefault();act(()=>post('/api/followup/setup',{step:'profile',answers:{secondary:readCriterion('profile-secondary'),traits:Object.fromEntries(s.trait_candidates.map((c,i)=>[c.factor,$('trait-'+i).value]))}}))};}
+    if($('criteria-form')){bindSettings('edit');$('criteria-form').onsubmit=e=>{e.preventDefault();act(()=>post('/api/followup/settings',{settings:readSettings('edit')}))};}
+    $('pause-followup').hidden=!s.study_id||!['decision','result'].includes(s.phase);
+    $('pause-followup').onclick=()=>act(()=>post('/api/followup/presence',{pause:true}));
+  }
+  function configure(value){
+    if(!value?.study||!value?.invite)return;
+    if(launch?.invite===value.invite)return;
+    launch=value;authStorageKey='repeat-investment-followup-'+launch.invite;savedAuth=stored(authStorageKey);auth=null;showEntry();
+    $('code').closest('label').hidden=true;
+    $('code').required=false;
+    $('followup-notice').hidden=false;
+    $('followup-notice').innerHTML=`<h3>支援システムの試用</h3><p>案内された参加者IDを入力してください。基本設定は自動で割り当てられます。</p><details><summary>説明と同意</summary><p>経済的なリスクを伴う選択の傾向と、本人の目標・基準に沿う支援の使われ方を調べる研究です。18歳以上の、案内を受けた方を対象とします。</p><p>過去の実験記録から準備したモデルを用い、11ターンの対Botゲームを３回行います。有利・通常・不利の抽選条件を体験します。順番は自動で決まり、各ゲーム前に条件を説明します。途中で日を分けて続けられます。回答の目安は2027年１月15日です。</p><p>選択、資産、判断時間・結果確認時間、支援の提示、基準の変更を記録します。支援は利益を保証するものではなく、最終的な選択はご自身で行います。実際の報酬の支払いや罰金の徴収はありません。</p><p>参加は任意です。参加しないこと、途中でやめることによる不利益はありません。</p><p>記録は研究用IDで管理し、氏名等の対応情報と分けます。Streamlitと外部の非公開データベースを利用し、研究担当者が管理します。卒業論文・修士段階の同じ研究目的の解析・研究発表に用い、個人を特定できる形では公表しません。</p><p>実施者：安立優月／研究責任者：清野健。問い合わせや参加・データ利用の撤回は、案内メッセージへの返信でお知らせください。個別削除の申し出は最終参加の翌日から14日以内にお願いします。画面の「中止」は記録の削除とは別です。</p></details><p><label><input type="checkbox" id="followup-consent">説明を読み、任意の参加と記録の研究利用に同意します</label></p><button id="reenter-followup" type="button" class="small">IDを入力して入り直す</button>`;
+    $('join-form').onsubmit=e=>{e.preventDefault();act(async()=>{
+      const result=await api('/api/followup/start',{study:launch.study,invite:launch.invite,participant_label:$('participant-id').value.trim(),consent:$('followup-consent').checked});
+      auth={code:result.code,token:result.token,study_id:launch.study};savedAuth=auth;localStorage.setItem(authStorageKey,JSON.stringify(auth));key='';phaseKey='';await poll();
+    })};
+    $('reenter-followup').onclick=()=>{auth=null;savedAuth=null;state=null;localStorage.removeItem(authStorageKey);showEntry();};
+  }
+  async function heartbeat(){
+    if(presenceBusy||!auth||!state?.study_id||['finished','followup_games_finished','paused'].includes(state.phase))return;
+    presenceBusy=true;
+    try{await api('/api/followup/presence',{code:auth.code,pause:document.hidden},auth.token);if(document.hidden){key='';await poll();}}catch(e){error(e)}finally{presenceBusy=false;}
+  }
+  window.addEventListener('experiment-launch',()=>configure(window.experimentLaunch));
+  const params=new URLSearchParams(window.location.search);configure(window.experimentLaunch||{study:params.get('study'),invite:params.get('invite')});
+  document.addEventListener('visibilitychange',heartbeat);setInterval(heartbeat,5000);
+  $('prepare-followup').onclick=()=>act(async()=>{
+    const result=await api('/api/admin/followup/create',{},adminToken);
+    const base=window.experimentPublicUrl||window.location.href.split('?')[0];
+    const links=result.invitations.map(row=>({...row,url:new URL(row.relative_url,base).href}));
+    $('followup-links').innerHTML='<p>参加者ごとに１本のリンクを送ってください。３条件の選択は参加者側には出しません。</p><button id="download-invites">案内リンク一覧を保存</button><table><tr><th>参加者ID</th><th>案内リンク</th><th>状態</th></tr>'+links.map(row=>`<tr><td>${esc(row.participant_id)}</td><td><input type="text" readonly value="${esc(row.url)}" aria-label="${esc(row.participant_id)}の案内リンク"></td><td>${row.started?'開始済み':'未開始'}</td></tr>`).join('')+'</table>';
+    $('download-invites').onclick=()=>{
+      const csv='participant_id,invitation_url\r\n'+links.map(row=>[row.participant_id,row.url].map(v=>'"'+v.replace(/"/g,'""')+'"').join(',')).join('\r\n');
+      const url=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));
+      const a=document.createElement('a');a.href=url;a.download='invitation_links_private.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    };
+  });
+  return {handles:phase=>phases.has(phase),render,advice,panel,bind,configure};
+})();

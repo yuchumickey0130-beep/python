@@ -13,6 +13,11 @@
   window.addEventListener('message',event=>{
     if(event.source!==parent||event.data?.type!=='streamlit:render')return;
     ready=false;const response=event.data.args?.response;
+    if(event.data.args?.public_app_url)window.experimentPublicUrl=event.data.args.public_app_url;
+    if(event.data.args?.followup_study&&event.data.args?.followup_invite){
+      window.experimentLaunch={study:event.data.args.followup_study,invite:event.data.args.followup_invite};
+      window.dispatchEvent(new Event('experiment-launch'));
+    }
     if(active&&response?.id===active.message.id){const completed=active;active=null;completed.resolve(response);}
     clearTimeout(resume);resume=setTimeout(()=>{ready=true;flush();},100);
     height=0;resize();

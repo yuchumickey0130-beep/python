@@ -79,7 +79,7 @@ class RemoteBoundaryTests(unittest.TestCase):
 
     def test_https_join_and_choice_use_shared_store_and_cross_origin_is_rejected(self):
         self.public.set_public_origin(self.origin)
-        code = self.engine.create('bot')
+        code = self.engine.create('bot', timing_profile='pilot20')
         self.assertEqual(self.request(self.public, '/api/join', {'code': code}, origin='https://other.example')[0], 403)
         self.assertEqual(self.request(self.public, '/api/join', {'code': code}, origin='http://example-test.trycloudflare.com')[0], 403)
         self.assertEqual(self.request(self.public, '/api/join', {'code': code}, origin=self.origin,

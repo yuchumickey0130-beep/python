@@ -1,4 +1,4 @@
-"""Development runtime. SQLite is authoritative; no administrator browser drives time."""
+"""Server-driven experiment runtime with local SQLite or private PostgreSQL storage."""
 import csv
 import hashlib
 import io
@@ -11,11 +11,15 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from storage import Postgres,is_postgres
+from followup import FollowupMixin,winners as followup_winners
+import support
 
 TIMING_PROFILES = {
     'pilot20': dict(decision=20, result=15, rest=120),
     'standard': dict(decision=60, result=15, rest=120),
     'quick': dict(decision=5, result=5, rest=5),
+    'bot_self_paced': dict(decision=60, result=15, rest=120),
 }
 SETTLEMENT_RULE = 'rank-weighted-fine-20261222'
 SETTLEMENT_RULES = {
@@ -50,13 +54,16 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-class Experiment:
-    def __init__(self, path):
-        self.path = Path(path).resolve()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+class Experiment(FollowupMixin):
+    def __init__(self, path, profile_bundle=None, support_rules=None):
+        self.database_url = str(path) if is_postgres(path) else None
+        self.path = None if self.database_url else Path(path).resolve()
+        self.profile_bundle = profile_bundle
+        self.support_rules = support_rules
+        if self.path:self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as db:
-            db.execute('PRAGMA journal_mode=WAL')
-            db.executescript('''
+            if not self.database_url:db.execute('PRAGMA journal_mode=WAL')
+            schema='''
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY, code TEXT UNIQUE NOT NULL, state TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS logs (
@@ -65,13 +72,27 @@ class Experiment:
                     PRIMARY KEY(session_id, stage, game, turn, player_id));
                 CREATE TABLE IF NOT EXISTS events (
                     id INTEGER PRIMARY KEY, session_id TEXT, at REAL, kind TEXT, detail TEXT);
-            ''')
+                CREATE TABLE IF NOT EXISTS followup_studies (
+                    id TEXT PRIMARY KEY, created DOUBLE PRECISION, config TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS followup_enrolments (
+                    study_id TEXT, person_id TEXT, session_id TEXT UNIQUE, created DOUBLE PRECISION,
+                    PRIMARY KEY(study_id,person_id));
+                CREATE TABLE IF NOT EXISTS preparation_bundles (
+                    id TEXT PRIMARY KEY, created DOUBLE PRECISION, payload TEXT NOT NULL);
+            '''
+            # Production tables are provisioned by a separate migration. The app
+            # account needs no CREATE or blanket schema privileges.
+            if not self.database_url:db.executescript(schema)
+            if self.profile_bundle is None and self.database_url:
+                row=db.execute('SELECT payload FROM preparation_bundles ORDER BY created DESC LIMIT 1').fetchone()
+                if row:self.profile_bundle=json.loads(row['payload'])
 
     @contextmanager
     def connection(self):
-        db = sqlite3.connect(str(self.path), timeout=15)
-        db.row_factory = sqlite3.Row
-        db.execute('PRAGMA busy_timeout=15000')
+        db = Postgres(self.database_url) if self.database_url else sqlite3.connect(str(self.path), timeout=15)
+        if not self.database_url:
+            db.row_factory = sqlite3.Row
+            db.execute('PRAGMA busy_timeout=15000')
         try:
             yield db
             db.commit()
@@ -85,7 +106,7 @@ class Experiment:
     def transaction(self, code):
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT state FROM sessions WHERE code=?', (code,)).fetchone()
+            row = db.execute('SELECT state FROM sessions WHERE code=?'+(' FOR UPDATE' if self.database_url else ''), (code,)).fetchone()
             if not row:
                 raise ValueError('参加コードが見つかりません。')
             state = json.loads(row['state'])
@@ -99,11 +120,15 @@ class Experiment:
                     json.dumps(detail or {}, ensure_ascii=False)))
 
     def create(self, mode='human', rt_feedback=False, now=None, durations=None,
-               timing_profile='pilot20', sound_notifications=False):
+               timing_profile=None, sound_notifications=False):
         if mode not in ('human', 'bot'):
             raise ValueError('不明な実験モードです。')
+        if timing_profile is None:
+            timing_profile = 'bot_self_paced' if mode == 'bot' and durations is None else 'pilot20'
         if timing_profile not in TIMING_PROFILES:
             raise ValueError('時間設定を選び直してください。')
+        if timing_profile == 'bot_self_paced' and mode != 'bot':
+            raise ValueError('確定後に進む時間設定は、対Botモードで利用してください。')
         if type(sound_notifications) is not bool:
             raise ValueError('切替音の設定を確認してください。')
         selected = dict(TIMING_PROFILES[timing_profile] if durations is None else durations)
@@ -117,13 +142,15 @@ class Experiment:
                  created=now, mode=mode, rt_feedback=bool(rt_feedback), phase='lobby',
                  stage='practice', game=0, turn=1, deadline=None, players=[], choices={},
                  durations=selected, timing_profile=timing_profile if durations is None else 'custom',
-                 protocol_version='fixed-time-20261216',sound_notifications=sound_notifications,games=3,
+                 protocol_version='bot-confirm-20261225' if timing_profile=='bot_self_paced' else 'fixed-time-20261216',
+                 decision_progression='confirmed' if timing_profile=='bot_self_paced' else 'deadline',
+                 sound_notifications=sound_notifications,games=3,
                  settlement_rule=SETTLEMENT_RULE,
                  interrupted_reason=None)
         if mode == 'bot':
             s['players'] = [self.new_player(i+2, bot=True) for i in range(7)]
         with self.connection() as db:
-            db.execute('INSERT INTO sessions VALUES(?,?,?)',
+            db.execute('INSERT INTO sessions(id,code,state) VALUES(?,?,?)',
                        (s['id'], code, json.dumps(s, ensure_ascii=False)))
             self.event(db, s, 'created', {'mode':mode,'durations':selected,
                 'timing_profile':s['timing_profile'],'sound_notifications':sound_notifications,
@@ -170,14 +197,17 @@ class Experiment:
             if s['phase'] not in ('lobby','ready','break'):
                 raise ValueError('現在は準備確認の段階ではありません。')
             p = self.player(s,token)
+            if s.get('study_id'):s['last_seen']=now
             p['ready'] = True
             self.event(db,s,'ready',{'player_id':p['id']},now)
             self.advance(db,s,now)
 
     def start_game(self, db, s, now):
+        if s.get('study_id'):self.followup_prepare_game(db,s,now)
         for p in s['players']:
             p.update(wealth=500., published=None, published_turn=None, streak=0)
-            gaps = [2,3,4,5]
+            if s.get('study_id'):p.pop('end_support_messages',None)
+            gaps = list(s.get('public_gaps',[2,3,4,5]))
             rng = random.Random(digest(f"{s['seed']}:{s['stage']}:{s['game']}:{p['id']}:schedule"))
             rng.shuffle(gaps)
             schedule, current = [1], 1
@@ -189,15 +219,54 @@ class Experiment:
         self.decision(db,s,now)
 
     def decision(self, db, s, now):
-        s.update(phase='decision', choices={}, result_confirmed=[],
+        if s.get('study_id'):
+            if s.get('pending_support_settings'):s['support_settings']=s.pop('pending_support_settings')
+            s['timing_interrupted']=False
+        s.update(phase='decision', choices={}, tentative_choices={}, result_confirmed=[],
                  deadline=now+s['durations']['decision'], phase_started=now)
         for p in s['players']:
             if p['bot']:
+                if s.get('study_id'):
+                    choice,prob=self.followup_bot_choice(db,s,p)
+                    s['choices'][p['id']]=dict(choice=choice,rt=None,received=now,source='bot',model_probability=prob)
+                    continue
                 # A declared synthetic baseline, NOT the fitted M5-RD model.
                 rng = random.Random(digest(f"{s['seed']}:{s['stage']}:{s['game']}:{s['turn']}:{p['id']}:choice"))
                 s['choices'][p['id']] = dict(choice=int(rng.random()<0.7975198763),
                                              rt=None, received=now, source='bot')
         self.event(db,s,'decision_started',{'stage':s['stage'],'game':s['game'],'turn':s['turn']},now)
+
+    def tentative(self, code, token, game, turn, stage, choice, rt, now=None):
+        """Store a reversible choice; it must not advance or reveal any result."""
+        now = time.time() if now is None else now
+        if type(choice) is not int or choice not in (0,1):
+            raise ValueError('投資する／しないを選んでください。')
+        if type(rt) not in (float,int) or not math.isfinite(rt) or rt <= 0:
+            raise ValueError('判断時間が記録範囲外です。')
+        with self.transaction(code) as (db,s):
+            p = self.player(s,token)
+            if s.get('decision_progression') != 'confirmed' or p['bot']:
+                raise ValueError('この実験回では仮選択を利用できません。')
+            if (s['phase'],s['stage'],s['game'],s['turn']) != ('decision',stage,game,turn):
+                raise ValueError('画面が更新されています。再度確認してください。')
+            if now >= s['deadline']:
+                return False
+            if rt > s['durations']['decision'] or rt > now-s['phase_started']+0.5:
+                raise ValueError('判断時間と送信時刻が一致しません。')
+            entries=s.setdefault('tentative_choices',{})
+            previous=entries.get(p['id'])
+            if previous and rt < previous['last_rt']:
+                raise ValueError('仮選択の更新時刻を確認してください。')
+            entries[p['id']]=dict(choice=choice,first_choice=previous['first_choice'] if previous else choice,
+                first_rt=previous['first_rt'] if previous else float(rt),last_rt=float(rt),received=now)
+            if s.get('study_id'):
+                s['last_seen']=now
+                messages,direction=self.support_for_choice(db,s,p,choice,entries[p['id']]['first_rt'])
+                entries[p['id']].update(messages=messages,rt_direction=direction)
+                s['offered_groups']=sorted(set(s.get('offered_groups',[]))|{m['group'] for m in messages})
+                self.event(db,s,'support_offered',{'turn':turn,'ids':[m['id'] for m in messages]},now)
+            self.event(db,s,'tentative_selected',{'player_id':p['id'],'choice':choice},now)
+        return True
 
     def submit(self, code, token, game, turn, stage, choice, rt, now=None):
         now = time.time() if now is None else now
@@ -207,6 +276,9 @@ class Experiment:
             raise ValueError('判断時間が記録範囲外です。')
         with self.transaction(code) as (db,s):
             p = self.player(s,token)
+            confirmed = s.get('decision_progression') == 'confirmed'
+            if confirmed and (s['stage'],s['game'],s['turn']) == (stage,game,turn) and p['id'] in s['choices']:
+                return False
             if (s['phase'],s['stage'],s['game'],s['turn']) != ('decision',stage,game,turn):
                 raise ValueError('画面が更新されています。再度確認してください。')
             if rt > s['durations']['decision']:
@@ -218,16 +290,34 @@ class Experiment:
                 raise ValueError('判断時間と送信時刻が一致しません。')
             if p['id'] in s['choices']:
                 return False
-            s['choices'][p['id']] = dict(choice=choice,rt=float(rt),received=now,source='participant')
+            tentative=s.get('tentative_choices',{}).get(p['id'])
+            if confirmed and (not tentative or tentative['choice'] != choice or rt < tentative['last_rt']):
+                raise ValueError('仮選択した内容を確認してから確定してください。')
+            s['choices'][p['id']] = dict(choice=choice,
+                rt=tentative['first_rt'] if confirmed else float(rt),received=now,source='participant')
+            if confirmed:
+                s['choices'][p['id']].update(initial_choice=tentative['first_choice'],
+                    final_choice_time=float(rt),finalization_source='final_confirmation')
             self.event(db,s,'submitted',{'player_id':p['id'],'turn':turn},now)
+            if s.get('study_id'):s['last_seen']=now
+            if confirmed and s['mode']=='bot':
+                self.finalize(db,s,now)
         return True
 
     def finalize(self, db, s, now):
         players = sorted(s['players'],key=lambda p:p['number'])
+        if s.get('decision_progression') == 'confirmed':
+            for p in players:
+                tentative=s.get('tentative_choices',{}).get(p['id'])
+                if not p['bot'] and p['id'] not in s['choices'] and tentative:
+                    s['choices'][p['id']]=dict(choice=tentative['choice'],rt=tentative['first_rt'],
+                        received=tentative['received'],source='participant',
+                        initial_choice=tentative['first_choice'],final_choice_time=None,
+                        finalization_source='deadline_tentative')
         before = [p['wealth'] for p in players]
         investors = [p for p in players if s['choices'].get(p['id'],{}).get('choice',0)]
         rng = random.Random(digest(f"{s['seed']}:{s['stage']}:{s['game']}:{s['turn']}:winners"))
-        winners = {p['id'] for p in rng.sample(investors,min(4,len(investors)))}
+        winners = followup_winners(investors,s['condition'],rng) if s.get('study_id') else {p['id'] for p in rng.sample(investors,min(4,len(investors)))}
         for p in players:
             c = s['choices'].get(p['id'],dict(choice=0,rt=None,received=None,source='timeout'))
             fresh = p['published_turn'] == s['turn']-1
@@ -258,6 +348,20 @@ class Experiment:
                 decision_duration_seconds=s['durations']['decision'],
                 result_duration_seconds=s['durations']['result'],rest_duration_seconds=s['durations']['rest'],
                 protocol_version=s.get('protocol_version','legacy-15s'),
+                decision_progression=s.get('decision_progression','deadline'),
+                initial_choice=c.get('initial_choice'),final_choice_time=c.get('final_choice_time'),
+                finalization_source=c.get('finalization_source','deadline' if c['source']=='timeout' else 'submitted'),
+                condition=s.get('condition','normal'),study_id=s.get('study_id'),main_turns=s.get('main_turns',16),
+                profile_version=s.get('profile_version'),support_rules_version=s.get('rules',{}).get('version'),
+                prediction_model=s.get('participant_profile',{}).get('prediction',{}).get('model') if not p['bot'] else None,
+                bot_model=(p.get('profile') or {}).get('bot_prediction',{}).get('model') if p['bot'] else None,
+                timing_interrupted=s.get('timing_interrupted',False),
+                decision_timing_interrupted=s.get('timing_interrupted',False),result_timing_interrupted=False,
+                support_rt_direction=s.get('tentative_choices',{}).get(p['id'],{}).get('rt_direction'),
+                support_messages=s.get('tentative_choices',{}).get(p['id'],{}).get('messages',[]),
+                support_settings=s.get('support_settings') if not p['bot'] else None,
+                bot_source_person=(p.get('profile') or {}).get('id') if p['bot'] else None,
+                bot_fixed_investment=p.get('always_invest',False),bot_model_probability=c.get('model_probability'),
                 settlement_rule=s.get('settlement_rule'),
                 intent_choice=c['choice'] if c['source']=='participant' else None,
                 executed_choice=c['choice'],choice_source=c['source'],response_time=rt,
@@ -277,7 +381,7 @@ class Experiment:
                 (s['id'],s['stage'],s['game'],s['turn'],p['id'])).fetchone()
             record = json.loads(row[0]); record['group_wealths_after']=after
             record['rank_after']=1+sum(w>p['wealth'] for w in after)
-            if s['stage']=='main' and s['turn']==16 and s.get('settlement_rule'):
+            if s['stage']=='main' and s['turn']==s.get('main_turns',16) and s.get('settlement_rule'):
                 game_records=[json.loads(r[0]) for r in db.execute(
                     'SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=?',
                     (s['id'],'main',s['game'],p['id']))]
@@ -286,6 +390,11 @@ class Experiment:
                     for r in game_records)
                 record['hypothetical_settlement']=hypothetical_settlement(
                     s['settlement_rule'],record['rank_after'],record['game_investment_count'])
+                if s.get('study_id') and not p['bot'] and s['support_settings']['goal']=='最大罰金':
+                    fine=max(0,-record['hypothetical_settlement']['signed_amount_yen'])
+                    budget=s['support_settings']['budget'];name='BUDGET_FINAL_OK' if fine<=budget else 'BUDGET_FINAL_OVER'
+                    template=next((r['text'] for r in s['rules']['scenes'] if r['id']==name),'')
+                    p['end_support_messages']=[dict(id=name,group='goal',text=template.replace('{確定罰金}',str(fine)).replace('{予算額}',str(round(budget))))] if template else []
             db.execute('UPDATE logs SET record=? WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
                 (json.dumps(record),s['id'],s['stage'],s['game'],s['turn'],p['id']))
             if s['turn'] in p['schedule']:
@@ -294,6 +403,7 @@ class Experiment:
         self.event(db,s,'result_finalized',{'stage':s['stage'],'game':s['game'],'turn':s['turn']},now)
 
     def advance(self, db, s, now):
+        if s.get('study_id') and self.advance_followup(db,s,now):return
         phase = s['phase']
         all_ready = len(s['players'])==8 and all(p['ready'] for p in s['players'])
         if phase=='lobby' and all_ready:
@@ -303,7 +413,7 @@ class Experiment:
         elif phase=='decision' and now>=s['deadline']:
             self.finalize(db,s,now)
         elif phase=='result' and now>=s['deadline']:
-            final_turn = 3 if s['stage']=='practice' else 16
+            final_turn = 3 if s['stage']=='practice' else s.get('main_turns',16)
             if s['turn'] < final_turn:
                 s['turn'] += 1
                 self.decision(db,s,now)
@@ -333,6 +443,9 @@ class Experiment:
         for code in codes:
             with self.transaction(code) as (db,s):
                 if s['phase'] in ('decision','result','break'):
+                    if s.get('study_id'):
+                        self.pause_followup_state(db,s,time.time(),'server_restart')
+                        continue
                     self.preserve_inflight(db,s,time.time())
                     s.update(phase='interrupted',deadline=None,interrupted_reason='server_restart')
                     self.event(db,s,'interrupted_after_restart')
@@ -341,6 +454,10 @@ class Experiment:
         if s['phase']=='decision':
             for p in s['players']:
                     c=s['choices'].get(p['id'])
+                    tentative=s.get('tentative_choices',{}).get(p['id'])
+                    if c is None and tentative:
+                        c=dict(choice=tentative['choice'],rt=tentative['first_rt'],
+                               received=tentative['received'],source='participant_tentative')
                     # A participant who has not responded is not labelled as a timeout on withdrawal.
                     record=dict(session_id=s['id'],stage=s['stage'],game=s['game'],period=s['turn'],
                         player_id=p['id'],player_number=p['number'],is_bot=p['bot'],
@@ -350,8 +467,9 @@ class Experiment:
                         decision_duration_seconds=s['durations']['decision'],
                         result_duration_seconds=s['durations']['result'],rest_duration_seconds=s['durations']['rest'],
                         protocol_version=s.get('protocol_version','legacy-15s'),
+                        decision_progression=s.get('decision_progression','deadline'),
                         settlement_rule=s.get('settlement_rule'),
-                        intent_choice=c['choice'] if c and c['source']=='participant' else None,
+                        intent_choice=c['choice'] if c and c['source'] in ('participant','participant_tentative') else None,
                         executed_choice=None,choice_source=c['source'] if c else 'not_submitted_at_stop',
                         response_time=c['rt'] if c else None,received_at=c['received'] if c else None,
                         decision_deadline=s['deadline'],result=None,wealth_before=p['wealth'],wealth_after=None,
@@ -364,7 +482,7 @@ class Experiment:
         now=time.time() if now is None else now
         with self.transaction(code) as (db,s):
             actor=None if administrator else self.player(s,token or '')['id']
-            if s['phase'] in ('finished','aborted','interrupted'):
+            if s['phase'] in ('finished','followup_games_finished','aborted','interrupted'):
                 return False
             self.preserve_inflight(db,s,now)
             previous_phase=s['phase']
@@ -395,6 +513,7 @@ class Experiment:
         now = time.time() if now is None else now
         with self.transaction(code) as (db,s):
             p=self.player(s,token)
+            if s.get('study_id'):s['last_seen']=now
             if (s['phase'],s['stage'],s['game'],s['turn']) != ('result',stage,game,turn) or now>=s['deadline']:
                 raise ValueError('確認の受付時間を過ぎています。')
             if type(ct) not in (int,float) or not math.isfinite(ct) or not 0<=ct<=s['durations']['result'] or ct>now-s['phase_started']+.5:
@@ -427,8 +546,8 @@ class Experiment:
                 result['num_failed']=full['num_invested']-full['num_success']
                 result['num_not_invested']=8-full['num_invested']
             next_public = next((t for t in p['schedule'] if t>=s['turn']),None)
-            summary_row=db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND turn=16 AND player_id=?',
-                                   (s['id'],'main',s['game'],p['id'])).fetchone()
+            summary_row=db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
+                                   (s['id'],'main',s['game'],s.get('main_turns',16),p['id'])).fetchone()
             summary=None
             if summary_row:
                 final=json.loads(summary_row[0])
@@ -440,20 +559,23 @@ class Experiment:
                 turn=s['turn'],deadline=s['deadline'],server_time=time.time() if now is None else now,
                 durations=s['durations'],timing_profile=s.get('timing_profile','legacy'),
                 settlement_rule=s.get('settlement_rule'),
+                decision_progression=s.get('decision_progression','deadline'),
+                tentative_choice=s.get('tentative_choices',{}).get(p['id'],{}).get('choice'),
                 player_number=p['number'],wealth=p['wealth'],ready=p['ready'],
                 joined=len(s['players']),submitted=p['id'] in s['choices'],
                 published_distribution=self.distribution(p['published']),published_turn=p['published_turn'],
                 time_to_public=next_public-s['turn'] if next_public is not None else None,
-                game_summary=summary,result=result)
+                game_summary=summary,result=result,**self.followup_public_state(s,p,now))
 
     def sessions(self):
         with self.connection() as db:
             result=[]
-            for row in db.execute('SELECT state FROM sessions ORDER BY rowid DESC'):
+            for row in db.execute('SELECT state FROM sessions ORDER BY '+('created_at' if self.database_url else 'rowid')+' DESC'):
                 s=json.loads(row[0]); n=db.execute('SELECT count(*) FROM logs WHERE session_id=?',(s['id'],)).fetchone()[0]
                 result.append({k:s[k] for k in ['id','code','created','mode','phase','stage','game','turn','rt_feedback']}
                               | {'rows':n,'participants':sum(not p['bot'] for p in s['players']),
                                  'durations':s['durations'],'timing_profile':s.get('timing_profile','legacy'),
+                                 'decision_progression':s.get('decision_progression','deadline'),
                                  'sound_notifications':s.get('sound_notifications',False),
                                  'server_time':time.time(),'deadline':s['deadline'],
                                  'ready_count':sum(not p['bot'] and p['ready'] for p in s['players']),
@@ -462,6 +584,8 @@ class Experiment:
                                      p.get('label',f"P{p['number']:02}") for p in s['players']
                                      if not p['bot'] and not p['ready']],
                                  'settlement_rule':s.get('settlement_rule')})
+                result[-1].update(study_id=s.get('study_id'),main_turns=s.get('main_turns',16),
+                                  participant_labels=[p.get('label','') for p in s['players'] if not p['bot']])
             return result
 
     def records(self, session_id):

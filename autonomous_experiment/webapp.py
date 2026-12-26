@@ -9,10 +9,11 @@ from urllib.parse import parse_qs, urlsplit
 
 
 class ExperimentApp:
-    def __init__(self, engine, password, public=False):
+    def __init__(self, engine, password, public=False, require_durable_followup=False):
         self.engine = engine
         self.password = password
         self.public = public
+        self.require_durable_followup = require_durable_followup
         self.public_origin = None
         self.admin_tokens = {}
         self.login_failures = []
@@ -71,11 +72,18 @@ class ExperimentApp:
         params = parse_qs(env.get('QUERY_STRING', ''))
         if path == '/':
             return 200, self.page, 'text/html; charset=utf-8'
+        if path == '/followup_ui.js':
+            return 200,Path(__file__).with_name('followup_ui.js').read_bytes(),'application/javascript; charset=utf-8'
         if path == '/api/state':
             return 200, self.engine.view(params.get('code', [''])[0].upper(), self.token(env))
         if path == '/api/admin/sessions':
             self.admin(env)
             return 200, self.engine.sessions()
+        if path == '/api/admin/followup/invitations':
+            self.admin(env)
+            return 200,self.engine.followup_invitations(params.get('study',['support-20270115'])[0])
+        if path == '/api/followup/meta':
+            return 200,self.engine.followup_meta(params.get('study',[''])[0])
         if path == '/api/admin/export':
             self.admin(env)
             return 200, self.engine.export_csv(params.get('id', [''])[0]), 'text/csv; charset=utf-8'
@@ -105,18 +113,33 @@ class ExperimentApp:
             return 200, {'ok':True}
         if path == '/api/admin/create':
             return 200, {'code': engine.create(data.get('mode', 'human'), data.get('rt_feedback', False),
-                timing_profile=data.get('timing_profile','pilot20'),
+                timing_profile=data.get('timing_profile'),
                 sound_notifications=data.get('sound_notifications',False))}
+        if path == '/api/admin/followup/create':
+            if self.require_durable_followup and not engine.database_url:
+                raise ValueError('支援試用の案内リンクは、外部の非公開データベースを設定してから作成してください。')
+            return 200,engine.create_followup_study()
         if path == '/api/admin/stop':
             engine.stop(data['code'], administrator=True)
         elif path == '/api/join':
             return 200, {'token': engine.join(data.get('code', '').upper(), data.get('participant_label'))}
+        elif path == '/api/followup/start':
+            return 200,engine.start_followup(data.get('study',''),data.get('invite',''),data.get('participant_label',''),data.get('consent'))
+        elif path == '/api/followup/setup':
+            engine.save_setup(data['code'],token,data['step'],data['answers'])
+        elif path == '/api/followup/settings':
+            engine.update_support_settings(data['code'],token,data['settings'])
+        elif path == '/api/followup/presence':
+            engine.presence(data['code'],token,resume=data.get('resume') is True,pause=data.get('pause') is True)
         elif path == '/api/stop':
             engine.stop(data['code'], token=token)
         elif path == '/api/ready':
             engine.ready(data['code'], token)
         elif path == '/api/choice':
             return 200, {'ok': engine.submit(data['code'], token, data['game'], data['turn'],
+                                               data['stage'], data['choice'], data['rt'])}
+        elif path == '/api/tentative':
+            return 200, {'ok': engine.tentative(data['code'], token, data['game'], data['turn'],
                                                data['stage'], data['choice'], data['rt'])}
         elif path == '/api/confirm':
             engine.confirm_result(data['code'], token, data['game'], data['turn'], data['stage'], data['ct'])

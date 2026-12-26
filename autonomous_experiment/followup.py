@@ -1,0 +1,259 @@
+"""Researcher-configured, resumable three-game support study."""
+import copy
+import hashlib
+import hmac
+import itertools
+import json
+import math
+import random
+import secrets
+import time
+from contextlib import contextmanager
+from urllib.parse import urlencode
+import support
+
+CONDITIONS=('bot_advantage','normal','human_advantage')
+CONDITION_NAMES={'bot_advantage':'Bot有利','normal':'通常','human_advantage':'人有利'}
+TRAIT_TEXT={
+ 'H':('それまでの投資割合が高い場面ほど、投資を選びやすい反応','それまでの投資割合が高い場面ほど、投資を控えやすい反応'),
+ 'SF':('前の投資が成功した後は、失敗した後より投資を選びやすい反応','前の投資が成功した後は、失敗した後より投資を控えやすい反応'),
+ 'N':('直前の投資人数が多い場面ほど、投資を選びやすい反応','直前の投資人数が多い場面ほど、投資を控えやすい反応'),
+ 'R':('公開時点で順位が低い場面ほど、投資を選びやすい反応','公開時点で順位が低い場面ほど、投資を控えやすい反応'),
+ 'T':('公開時点で首位との差が大きい場面ほど、投資を選びやすい反応','公開時点で首位との差が大きい場面ほど、投資を控えやすい反応'),
+ 'D':('次の公開まで間がある場面ほど、投資を選びやすい反応','次の公開まで間がある場面ほど、投資を控えやすい反応'),
+}
+
+
+def seed(value):return hashlib.sha256(value.encode()).hexdigest()
+
+
+def win_probability(condition,n):
+    if not 1<=n<=8:raise ValueError('投資人数が範囲外です。')
+    if n<=4:return 1.
+    if condition=='normal':return 4/n
+    if condition=='bot_advantage':return 4/(2*n-1)
+    if condition=='human_advantage':return 1-(n-4)/(2*n-1)
+    raise ValueError('抽選条件を確認してください。')
+
+
+def winners(investors,condition,rng):
+    if len(investors)<=4:return {p['id'] for p in investors}
+    human=next((p for p in investors if not p['bot']),None)
+    if human is None or condition=='normal':return {p['id'] for p in rng.sample(investors,4)}
+    bots=[p for p in investors if p['bot']]
+    chosen=human['id'] if rng.random()<win_probability(condition,len(investors)) else None
+    result={p['id'] for p in rng.sample(bots,3 if chosen else 4)}
+    if chosen:result.add(chosen)
+    return result
+
+
+class FollowupMixin:
+    @contextmanager
+    def study(self,study_id):
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute('SELECT config FROM followup_studies WHERE id=?'+(' FOR UPDATE' if self.database_url else ''),(study_id,)).fetchone()
+            if not row:raise ValueError('案内リンクを確認してください。')
+            config=json.loads(row['config'])
+            yield db,config
+            db.execute('UPDATE followup_studies SET config=? WHERE id=?',(json.dumps(config,ensure_ascii=False),study_id))
+
+    def create_followup_study(self,study_id='support-20270115',now=None):
+        if not self.profile_bundle or not self.support_rules:raise ValueError('研究担当者側のプロフィールと支援文の設定が必要です。')
+        if study_id!='support-20270115':raise ValueError('研究用の設定を確認してください。')
+        now=time.time() if now is None else now
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            existing=db.execute('SELECT config FROM followup_studies WHERE id=?',(study_id,)).fetchone()
+            if not existing:
+                config=dict(id=study_id,version='followup-20261226',main_turns=11,games=3,public_gaps=[1,2,3,4],
+                    durations=dict(decision=60,result=15,rest=120),due='2027-01-15',order_cursor=0,
+                    secret=secrets.token_hex(32),bundle=copy.deepcopy(self.profile_bundle),rules=copy.deepcopy(self.support_rules))
+                if len(config['bundle']['profiles'])<7:raise ValueError('相手候補のモデルが不足しています。')
+                db.execute('INSERT INTO followup_studies(id,created,config) VALUES(?,?,?)',(study_id,now,json.dumps(config,ensure_ascii=False)))
+        return self.followup_invitations(study_id)
+
+    @staticmethod
+    def invitation(config,person):
+        return hmac.new(bytes.fromhex(config['secret']),('invite:'+person).encode(),hashlib.sha256).hexdigest()
+
+    def followup_invitations(self,study_id):
+        with self.study(study_id) as (db,config):
+            result=[]
+            for p in config['bundle']['profiles']:
+                token=self.invitation(config,p['id'])
+                enrol=db.execute('SELECT session_id FROM followup_enrolments WHERE study_id=? AND person_id=?',(study_id,p['id'])).fetchone()
+                result.append(dict(participant_id=p['id'],relative_url='?'+urlencode(dict(study=study_id,invite=token)),started=bool(enrol)))
+            return dict(study_id=study_id,due=config['due'],invitations=result)
+
+    def followup_meta(self,study_id):
+        with self.connection() as db:
+            row=db.execute('SELECT config FROM followup_studies WHERE id=?',(study_id,)).fetchone()
+        if not row:raise ValueError('案内リンクを確認してください。')
+        c=json.loads(row['config'])
+        return dict(study_id=study_id,main_turns=c['main_turns'],games=3,due=c['due'],durations=c['durations'],
+            version=c['version'],conditions=CONDITION_NAMES)
+
+    def start_followup(self,study_id,invite,label,consent,now=None):
+        now=time.time() if now is None else now
+        if consent is not True:raise ValueError('説明を確認し、参加と研究利用への同意を選んでください。')
+        if not isinstance(label,str) or not isinstance(invite,str):raise ValueError('案内リンクと参加者IDを確認してください。')
+        token=secrets.token_urlsafe(32)
+        with self.study(study_id) as (db,c):
+            person=c['bundle']['aliases'].get(label.strip().upper())
+            if not person or not secrets.compare_digest(invite,self.invitation(c,person)):
+                raise ValueError('案内リンクと参加者IDの組み合わせを確認してください。')
+            existing=db.execute('SELECT session_id FROM followup_enrolments WHERE study_id=? AND person_id=?',(study_id,person)).fetchone()
+            if existing:
+                row=db.execute('SELECT state FROM sessions WHERE id=?'+(' FOR UPDATE' if self.database_url else ''),(existing['session_id'],)).fetchone()
+                s=json.loads(row['state'])
+                p=next(p for p in s['players'] if not p['bot']);p['token_hash']=seed(token)
+                if s['phase'] in ('decision','result'):self.pause_followup_state(db,s,now,'new_device')
+                db.execute('UPDATE sessions SET state=? WHERE id=?',(json.dumps(s,ensure_ascii=False),s['id']))
+                return dict(code=s['code'],token=token,resumed=True)
+            profile=next(p for p in c['bundle']['profiles'] if p['id']==person)
+            orders=list(itertools.permutations(CONDITIONS))
+            if 'orders' not in c:
+                random.Random(c['secret']).shuffle(orders);c['orders']=[list(x) for x in orders]
+            order=c['orders'][c['order_cursor']%6];c['order_cursor']+=1
+            s=dict(id=secrets.token_hex(16),code=secrets.token_hex(4).upper(),seed=secrets.token_hex(16),created=now,
+                mode='bot',rt_feedback=False,phase='setup_primary',stage='main',game=1,turn=1,deadline=None,
+                players=[self.new_player(i+2,bot=True) for i in range(7)],choices={},tentative_choices={},
+                durations=c['durations'],timing_profile='bot_self_paced',decision_progression='confirmed',
+                protocol_version=c['version'],sound_notifications=False,games=3,main_turns=c['main_turns'],
+                public_gaps=c['public_gaps'],settlement_rule='rank-weighted-fine-20261222',interrupted_reason=None,
+                study_id=study_id,due=c['due'],condition_order=order,condition=order[0],
+                participant_profile=copy.deepcopy(profile),bot_pool=copy.deepcopy(c['bundle']['profiles']),
+                rules=copy.deepcopy(c['rules']),profile_version=c['bundle']['version'],
+                last_seen=now,timing_interrupted=False,accepted_traits=[],consent=dict(at=now,version=c['version']),
+                support_settings=dict(goal='固定しない',target=0,budget=0,main={'key':'なし'},secondary={'key':'なし'}))
+            p=self.new_player(1,token=token);p['label']=label.strip();s['players'].append(p)
+            db.execute('INSERT INTO sessions(id,code,state) VALUES(?,?,?)',(s['id'],s['code'],json.dumps(s,ensure_ascii=False)))
+            db.execute('INSERT INTO followup_enrolments(study_id,person_id,session_id,created) VALUES(?,?,?,?)',(study_id,person,s['id'],now))
+            self.event(db,s,'followup_enrolled',{'condition_order':order,'consent_version':c['version']},now)
+            return dict(code=s['code'],token=token,resumed=False)
+
+    def save_setup(self,code,token,step,data,now=None):
+        now=time.time() if now is None else now
+        with self.transaction(code) as (db,s):
+            self.player(s,token)
+            expected={'primary':'setup_primary','profile':'setup_profile','game':'game_setup'}
+            if s.get('study_id') is None or s['phase']!=expected.get(step):raise ValueError('設定画面を確認してください。')
+            if step in ('primary','game'):
+                settings=support.validate_settings(data['settings'])
+                if step=='primary':settings['secondary']={'key':'なし'}
+                s['support_settings']=settings
+                s['last_seen']=now
+                self.event(db,s,'initial_criteria_selected' if step=='primary' else 'game_settings_selected',
+                           {'game':s['game'],'settings':settings},now)
+                if step=='primary':s['phase']='setup_profile'
+                else:self.start_game(db,s,now)
+            else:
+                answers=data.get('traits',{})
+                candidates=s['participant_profile'].get('trait_candidates',[])
+                if set(answers)!={x['factor'] for x in candidates}:raise ValueError('傾向の説明への回答を確認してください。')
+                if any(v not in ('合う','一部合う','合わない','判断できない') for v in answers.values()):raise ValueError('傾向の説明への回答を確認してください。')
+                s['accepted_traits']=[k for k,v in answers.items() if v in ('合う','一部合う')]
+                s['support_settings']['secondary']=support.validate_criterion(data['secondary'])
+                self.event(db,s,'profile_response',{'traits':answers,'secondary':s['support_settings']['secondary']},now)
+                s['last_seen']=now;self.start_game(db,s,now)
+
+    def update_support_settings(self,code,token,settings,now=None):
+        now=time.time() if now is None else now
+        with self.transaction(code) as (db,s):
+            p=self.player(s,token)
+            if not s.get('study_id'):raise ValueError('この回では基準変更を利用できません。')
+            allowed=s['phase'] in ('result','break','game_setup') or (s['phase']=='decision' and p['id'] in s.get('tentative_choices',{}))
+            if not allowed:raise ValueError('判断中は基準の編集をロックしています。仮選択後に変更できます。')
+            s['pending_support_settings']=support.validate_settings(settings)
+            self.event(db,s,'criteria_changed_for_next_turn',{'settings':s['pending_support_settings'],'game':s['game'],'turn':s['turn']},now)
+
+    def followup_prepare_game(self,db,s,now):
+        rng=random.Random(seed(f"{s['seed']}:{s['game']}:opponents"))
+        candidates=[p for p in s['bot_pool'] if p['id']!=s['participant_profile']['id']]
+        selected=rng.sample(candidates,6)
+        bots=sorted([p for p in s['players'] if p['bot']],key=lambda p:p['number'])
+        for bot,profile in zip(bots,selected):bot.update(profile=profile,always_invest=False)
+        bots[-1].update(profile=None,always_invest=True)
+        s['condition']=s['condition_order'][s['game']-1]
+        s['last_seen']=now;s['timing_interrupted']=False
+        self.event(db,s,'followup_game_started',dict(condition=s['condition'],opponents=[p['id'] for p in selected],fixed_bot=1),now)
+
+    def followup_bot_choice(self,db,s,p):
+        if p.get('always_invest'):return 1,1.
+        rows=[json.loads(r[0]) for r in db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=? ORDER BY turn',(s['id'],s['stage'],s['game'],p['id']))]
+        profile=p['profile']
+        if s['turn']<=3:prob=profile['early_probabilities'][s['turn']-1]
+        else:
+            x,_=support.features(s,p,rows,self.distribution)
+            prob=support.probability(profile['bot_prediction'],x)
+        rng=random.Random(seed(f"{s['seed']}:{s['game']}:{s['turn']}:{p['id']}:choice"))
+        return int(rng.random()<prob),prob
+
+    def support_for_choice(self,db,s,p,choice,rt):
+        rows=[json.loads(r[0]) for r in db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=? ORDER BY turn',(s['id'],s['stage'],s['game'],p['id']))]
+        return support.messages(s,p,rows,choice,rt,s['rules'],self.distribution)
+
+    def pause_followup_state(self,db,s,now,reason):
+        if s['phase'] not in ('decision','result'):return
+        if s['phase']=='result':
+            for p in s['players']:
+                if p['bot']:continue
+                row=db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
+                    (s['id'],s['stage'],s['game'],s['turn'],p['id'])).fetchone()
+                if row:
+                    record=json.loads(row[0]);record.update(timing_interrupted=True,result_timing_interrupted=True)
+                    db.execute('UPDATE logs SET record=? WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
+                        (json.dumps(record),s['id'],s['stage'],s['game'],s['turn'],p['id']))
+        s['paused_phase']=s['phase'];s['paused_remaining']=max(0.,s['deadline']-now)
+        s['phase']='paused';s['deadline']=None;s['timing_interrupted']=True
+        self.event(db,s,'followup_paused',{'reason':reason,'from':s['paused_phase']},now)
+
+    def presence(self,code,token,resume=False,pause=False,now=None):
+        now=time.time() if now is None else now
+        with self.transaction(code) as (db,s):
+            self.player(s,token)
+            if not s.get('study_id'):return
+            s['last_seen']=now
+            if pause:self.pause_followup_state(db,s,now,'participant')
+            if resume and s['phase']=='paused':
+                phase=s.pop('paused_phase');remaining=s.pop('paused_remaining')
+                s.update(phase=phase,deadline=now+remaining,phase_started=now-(s['durations']['decision' if phase=='decision' else 'result']-remaining))
+                self.event(db,s,'followup_resumed',{},now)
+
+    def advance_followup(self,db,s,now):
+        phase=s['phase']
+        if phase in ('decision','result') and now-s.get('last_seen',now)>15:
+            self.pause_followup_state(db,s,now,'connection_inactive');return True
+        if phase=='result' and now>=s['deadline'] and s['turn']==s['main_turns']:
+            s.update(phase='followup_games_finished' if s['game']==s['games'] else 'break',
+                     deadline=None if s['game']==s['games'] else now+s['durations']['rest'],game_ended_at=now)
+            for p in s['players']:p['ready']=p['bot']
+            if s['game']==s['games']:
+                s['games_completed_at']=now;s['questionnaire_status']='not_configured'
+            return True
+        if phase=='break':
+            if now>=s['deadline'] and all(p['ready'] for p in s['players']):
+                s.update(game=s['game']+1,phase='game_setup',deadline=None)
+                s['condition']=s['condition_order'][s['game']-1]
+                if s.get('pending_support_settings'):s['support_settings']=s.pop('pending_support_settings')
+            return True
+        return phase in ('setup_primary','setup_profile','game_setup','followup_games_finished','paused')
+
+    def followup_public_state(self,s,p,now=None):
+        if not s.get('study_id'):return {}
+        tentative=s.get('tentative_choices',{}).get(p['id'])
+        candidates=[]
+        if s['phase']=='setup_profile':
+            for c in s['participant_profile'].get('trait_candidates',[]):
+                pair=TRAIT_TEXT[c['factor']]
+                candidates.append(dict(factor=c['factor'],text='過去のモデルでは、'+pair[0 if c['direction']>0 else 1]+'が候補として見られました。'))
+        return dict(study_id=s['study_id'],due=s['due'],main_turns=s['main_turns'],condition=s['condition'],
+            condition_name=CONDITION_NAMES[s['condition']],condition_table=[dict(n=n,human=win_probability(s['condition'],n)) for n in range(5,9)],
+            support_settings=s['support_settings'],pending_support_settings=s.get('pending_support_settings'),
+            end_support_messages=p.get('end_support_messages',[]),
+            timing_interrupted=s.get('timing_interrupted',False),
+            trait_candidates=candidates,support_messages=tentative.get('messages',[]) if tentative else [],
+            questionnaire_status=s.get('questionnaire_status','not_configured'),
+            settings_editable=s['phase'] in ('result','break','game_setup') or bool(tentative and s['phase']=='decision'),
+            decision_elapsed=max(0,(time.time() if now is None else now)-s['phase_started']) if s['phase']=='decision' else 0)

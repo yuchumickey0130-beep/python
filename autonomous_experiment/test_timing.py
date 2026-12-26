@@ -37,8 +37,8 @@ class TimingTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.engine.confirm_result(code,token,0,1,'practice',6,now=9)
         self.engine.tick(now=10);self.assertEqual(self.engine.view(code,token)['turn'],2)
 
-    def test_new_default_is_twenty_seconds_then_fifteen_seconds_result(self):
-        code=self.engine.create('bot',now=0);token=self.engine.join(code)
+    def test_explicit_pilot20_keeps_fixed_twenty_then_fifteen_seconds(self):
+        code=self.engine.create('bot',now=0,timing_profile='pilot20');token=self.engine.join(code)
         self.engine.ready(code,token,now=0)
         self.assertEqual(self.engine.view(code,token)['deadline'],20)
         with self.assertRaises(ValueError):self.engine.submit(code,token,0,1,'practice',1,21,now=19)
@@ -111,7 +111,7 @@ class TimingTests(unittest.TestCase):
         new=self.engine.create('bot');quick=self.engine.create('bot',timing_profile='quick')
         long=self.engine.create('bot',timing_profile='standard')
         sessions={s['code']:s for s in self.engine.sessions()}
-        self.assertEqual([sessions[c]['durations']['decision'] for c in [old,new,quick,long]],[15,20,5,60])
+        self.assertEqual([sessions[c]['durations']['decision'] for c in [old,new,quick,long]],[15,60,5,60])
 
     def test_api_profile_selection_logout_and_fresh_login_share_saved_records(self):
         app=ExperimentApp(self.engine,'synthetic-test-password')
@@ -130,8 +130,8 @@ class TimingTests(unittest.TestCase):
         status,created=req('/api/admin/create',{'mode':'bot'},new['token'])
         self.assertEqual(status,200)
         saved=next(s for s in self.engine.sessions() if s['code']==created['code'])
-        self.assertEqual(saved['timing_profile'],'pilot20')
-        self.assertEqual(saved['durations'],dict(decision=20,result=15,rest=120))
+        self.assertEqual(saved['timing_profile'],'bot_self_paced')
+        self.assertEqual(saved['durations'],dict(decision=60,result=15,rest=120))
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -9,6 +9,8 @@ from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server as
 from engine import Experiment
 from webapp import ExperimentApp
 from chimes import PhaseChimes
+from runtime_config import read_support_rules,read_profile_bundle
+from storage import safe_target
 
 
 def data_path():
@@ -52,12 +54,13 @@ def main():
     password = os.environ.get('EXPERIMENT_ADMIN_PASSWORD', '')
     if len(password) < 12:
         parser.error('EXPERIMENT_ADMIN_PASSWORD に12文字以上の管理者パスワードを設定してください。')
-    engine = Experiment(args.db)
+    target=os.environ.get('EXPERIMENT_DATABASE_URL',args.db)
+    engine = Experiment(target,profile_bundle=read_profile_bundle(),support_rules=read_support_rules())
     server = make_server(engine, password, args.host, args.port)
     engine.interrupt_running_after_restart()
     stop = threading.Event()
     worker = start_scheduler(engine, stop)
-    print(f'実験開発サーバー: http://{args.host}:{args.port}  保存先: {engine.path}', flush=True)
+    print(f'実験開発サーバー: http://{args.host}:{args.port}  保存先: {safe_target(target)}', flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

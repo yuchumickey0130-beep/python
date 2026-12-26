@@ -10,14 +10,15 @@ from engine import Experiment
 from webapp import ExperimentApp
 from server import start_scheduler
 from streamlit_bridge import dispatch_message
+from runtime_config import read_support_rules,read_profile_bundle
 
 st.set_page_config(page_title='反復投資実験',layout='centered')
 
 
 @st.cache_resource
-def runtime(password,db_path):
-    engine=Experiment(db_path);engine.interrupt_running_after_restart()
-    app=ExperimentApp(engine,password)
+def runtime(password,db_path,profile_json=None):
+    engine=Experiment(db_path,profile_bundle=read_profile_bundle(profile_json),support_rules=read_support_rules());engine.interrupt_running_after_restart()
+    app=ExperimentApp(engine,password,require_durable_followup=True)
     stop=threading.Event();worker=start_scheduler(engine,stop)
     atexit.register(stop.set)
     folder=tempfile.TemporaryDirectory(prefix='investment-component-')
@@ -25,6 +26,7 @@ def runtime(password,db_path):
     html=html.replace('<script>','<script src="streamlit_transport.js"></script>\n<script>',1)
     (Path(folder.name)/'index.html').write_text(html,encoding='utf-8')
     (Path(folder.name)/'streamlit_transport.js').write_bytes((HERE/'streamlit_transport.js').read_bytes())
+    (Path(folder.name)/'followup_ui.js').write_bytes((HERE/'followup_ui.js').read_bytes())
     widget=components.declare_component('investment_runtime',path=folder.name)
     return dict(app=app,widget=widget,folder=folder,stop=stop,worker=worker)
 
@@ -38,15 +40,29 @@ if not isinstance(password,str) or len(password)<12:
     st.error('管理者パスワードをStreamlitのSecretsに設定してください。')
     st.code('ADMIN_PASSWORD = "12文字以上のパスワードを設定"',language='toml')
     st.stop()
-db_path=os.environ.get('EXPERIMENT_STREAMLIT_DB_PATH',str(Path(tempfile.gettempdir())/'RepeatedInvestmentStreamlit'/'experiment.sqlite3'))
-service=runtime(password,db_path)
+db_path=os.environ.get('EXPERIMENT_DATABASE_URL',os.environ.get('EXPERIMENT_STREAMLIT_DB_PATH',str(Path(tempfile.gettempdir())/'RepeatedInvestmentStreamlit'/'experiment.sqlite3')))
+profile_json=None
+try:
+    db_path=st.secrets.get('DATABASE_URL',db_path)
+    profile_json=st.secrets.get('PROFILE_BUNDLE_JSON')
+except FileNotFoundError:
+    pass
+try:
+    service=runtime(password,db_path,profile_json)
+except Exception:
+    st.error('記録保存先に接続できません。研究担当者にお知らせください。データベースの接続設定を確認してください。')
+    st.stop()
 
 
 @st.fragment
 def experiment_screen():
     previous=st.session_state.get('experiment_bridge_response')
     receipt=st.session_state.get('experiment_bridge_receipt')
-    message=service['widget'](response=previous,receipt=receipt,key='experiment_runtime',default=None)
+    try:public_url=st.secrets.get('PUBLIC_APP_URL','https://kiyonoexperiment.streamlit.app/')
+    except FileNotFoundError:public_url='https://kiyonoexperiment.streamlit.app/'
+    message=service['widget'](response=previous,receipt=receipt,public_app_url=public_url,
+        followup_study=st.query_params.get('study',''),followup_invite=st.query_params.get('invite',''),
+        key='experiment_runtime',default=None)
     received=[message.get('id'),message.get('attempt')] if isinstance(message,dict) else None
     if received and received!=receipt:
         if message.get('id')!=(previous or {}).get('id'):

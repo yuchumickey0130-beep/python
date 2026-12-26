@@ -1,0 +1,245 @@
+"""Rule-based support: participant criteria, public facts, and frozen models."""
+import math
+
+FEATURES=('H','S','F','N','R','T','D','CT')
+CRITERIA=('なし','直前人数','直前成否','公開順位','公開首位差','公開からの経過','次の公開まで','投資履歴')
+GOALS=('到達資産','１位','上位４位','最下位回避','最大罰金','固定しない')
+FACTOR={'直前人数':'N','直前成否':'SF','公開順位':'R','公開首位差':'T','公開からの経過':'D','次の公開まで':'D','投資履歴':'H'}
+GROUPS={'C':'criterion','N':'number','SF':'outcome','PUBLIC':'public','TIME':'time','H':'history',
+        'GOAL':'goal','RANK':'goal','BUDGET':'goal','MODEL':'model','CRITERION':'criterion','NORMAL':'criterion'}
+
+
+def probability(model,x):
+    z=float(model['intercept'])+sum(float(model['beta'].get(f,0))*float(x.get(f,0)) for f in FEATURES)
+    return 1/(1+math.exp(-max(-700,min(700,z))))
+
+
+def validate_criterion(value):
+    if not isinstance(value,dict) or value.get('key') not in CRITERIA:raise ValueError('判断基準を選び直してください。')
+    key=value['key'];result=dict(key=key)
+    if key=='なし':return result
+    action=value.get('action','確認のみ')
+    if action not in ('投資','非投資','確認のみ'):raise ValueError('基準の行動を確認してください。')
+    result['action']=action
+    if key=='直前成否':
+        if value.get('result') not in ('成功','失敗'):raise ValueError('成功／失敗を選んでください。')
+        result['result']=value['result']
+    elif key=='投資履歴':
+        if value.get('trend') not in ('投資傾向','非投資傾向'):raise ValueError('履歴の傾向を選んでください。')
+        if value.get('method') not in ('streak','rate'):raise ValueError('履歴の判定方法を選んでください。')
+        result.update(trend=value['trend'],method=value['method'])
+        length=value.get('length',3)
+        if type(length) is not int or not 1<=length<=16:raise ValueError('連続回数は１〜16回にしてください。')
+        result['length']=length
+    else:
+        op=value.get('operator');number=value.get('threshold')
+        if op not in ('以上','以下') or type(number) not in (int,float) or not math.isfinite(number):
+            raise ValueError('基準の数値と比較方法を確認してください。')
+        limit=8 if key in ('直前人数','公開順位') else 100000 if key=='公開首位差' else 16
+        minimum=1 if key=='公開順位' else 0
+        if not minimum<=number<=limit:raise ValueError('基準の数値が範囲外です。')
+        result.update(operator=op,threshold=number)
+    return result
+
+
+def validate_settings(value):
+    if not isinstance(value,dict) or value.get('goal') not in GOALS:raise ValueError('目標を選び直してください。')
+    result=dict(goal=value['goal'],main=validate_criterion(value.get('main')),secondary=validate_criterion(value.get('secondary',{'key':'なし'})))
+    for name in ('target','budget'):
+        number=value.get(name,0)
+        if type(number) not in (int,float) or not math.isfinite(number) or not 0<=number<=100000:
+            raise ValueError('目標額・予算額を確認してください。')
+        result[name]=number
+    if result['goal']=='到達資産' and result['target']<=0:raise ValueError('目標額を入力してください。')
+    return result
+
+
+def public_bounds(player,distribution):
+    values=player.get('published')
+    if values is None:return dict(rank=None,gap=None,bottom=None)
+    own=values[player['number']-1]
+    bins=distribution(values)['bins']
+    if not bins:return dict(rank=(1,8),gap=(0,0),bottom=True)
+    origin=min(values)
+    index=min(len(bins)-1,int((own-origin)/5))
+    above=sum(b['count'] for b in bins[index+1:])
+    rank=(1+above,above+bins[index]['count'])
+    gap=(max(0,bins[-1]['left']-own),max(0,bins[-1]['left']+5-own))
+    below=sum(b['count'] for b in bins[:index])
+    # Exact lowest status only if the histogram and own point make it certain.
+    bottom=False if below else True if index==0 and own==origin else None
+    return dict(rank=rank,gap=gap,bottom=bottom)
+
+
+def features(session,player,history,distribution):
+    n=len(history);investments=sum(r.get('executed_choice')==1 for r in history)
+    previous=history[-1] if history else None
+    bounds=public_bounds(player,distribution)
+    upcoming=next((t for t in player.get('schedule',[]) if t>=session['turn']),None)
+    median=session.get('participant_profile',{}).get('ct_median',5.)
+    ct=[math.log1p(r['result_review_time'] if r.get('result_review_time') is not None and not r.get('result_timing_interrupted',r.get('timing_interrupted')) else median) for r in history]
+    x=dict(H=math.log((investments+1)/(n-investments+1)),S=int(bool(previous and previous['result']=='Success')),
+        F=int(bool(previous and previous['result']=='Failure')),N=previous['num_invested'] if previous else 0,
+        R=bounds['rank'][0] if bounds['rank'] else 1,T=bounds['gap'][0] if bounds['gap'] else 0,
+        D=upcoming-session['turn'] if upcoming is not None else 0,
+        CT=ct[-1]-sum(ct[:-1])/len(ct[:-1]) if len(ct)>1 else 0)
+    return x,bounds
+
+
+def history_trend(criterion,history):
+    choices=[r['executed_choice'] for r in history]
+    if not choices:return None,'まだ履歴がありません'
+    if criterion.get('method')=='rate':
+        rate=sum(choices)/len(choices)
+        trend='投資傾向' if rate>=.8 else '非投資傾向' if rate<=.2 else None
+        return trend,f'このゲームの過去{len(choices)}回の投資率は{rate*100:.0f}％です'
+    length=criterion.get('length',3)
+    if len(choices)<length:return None,f'直近{length}回の履歴はまだそろっていません'
+    tail=choices[-length:]
+    trend='投資傾向' if all(tail) else '非投資傾向' if not any(tail) else None
+    label='投資' if trend=='投資傾向' else '非投資'
+    return trend,f'直近{length}回は{label}が続いています' if trend else f'直近{length}回の選択は投資と非投資が混在しています'
+
+
+def condition(criterion,ctx):
+    key=criterion['key']
+    if key=='なし':return False
+    if key=='直前成否':
+        if not ctx['previous']:return None
+        expected='Success' if criterion['result']=='成功' else 'Failure'
+        return ctx['previous']['result']==expected
+    if key=='投資履歴':
+        trend,_=history_trend(criterion,ctx['history'])
+        return None if trend is None else trend==criterion['trend']
+    ranges={'公開順位':ctx['bounds']['rank'],'公開首位差':ctx['bounds']['gap']}
+    if key in ranges:
+        interval=ranges[key]
+        if interval is None:return None
+        low,high=interval;target=criterion['threshold']
+        if criterion['operator']=='以上':return True if low>=target else False if high<target else None
+        return True if high<=target else False if low>target else None
+    value={'直前人数':ctx['x']['N'] if ctx['previous'] else None,
+        '公開からの経過':ctx['age'],'次の公開まで':ctx['x']['D']}[key]
+    if value is None:return None
+    return value>=criterion['threshold'] if criterion['operator']=='以上' else value<=criterion['threshold']
+
+
+def describe(c):
+    if c['key']=='なし':return '未設定'
+    if c['key']=='投資履歴':
+        detail=f'直近{c.get("length",3)}回連続' if c.get('method')=='streak' else '累積投資率80％以上／20％以下'
+        return f'投資履歴（{detail}）が{c["trend"]}なら{c["action"]}'
+    detail=c['result'] if c['key']=='直前成否' else str(c['threshold'])+c['operator']
+    return c['key']+'が'+detail+'なら'+c['action']
+
+
+def rt_state(session,player,history,rt,settings=None):
+    settings=settings or {}
+    fresh=player.get('published_turn')==session['turn']-1
+    past=[r['response_time'] for r in history if r.get('fresh_public_before')==fresh and
+          r.get('response_time') is not None and not r.get('decision_timing_interrupted',r.get('timing_interrupted'))]
+    direction=None;streak=0
+    if session['turn']>=settings.get('時間のカウント開始',4) and past and rt is not None and not session.get('timing_interrupted'):
+        mean=sum(past)/len(past);difference=rt-mean
+        if abs(difference)>=max(settings.get('時間差の絶対基準（秒）',1),settings.get('時間差の相対基準',.1)*mean):direction='short' if difference<0 else 'long'
+        if direction:
+            streak=1
+            for row in reversed(history):
+                if row['period']<settings.get('時間のカウント開始',4) or row.get('support_rt_direction')!=direction:break
+                streak+=1
+    return direction,streak
+
+
+def messages(session,player,history,choice,rt,rules,distribution):
+    constants=rules.get('settings',{})
+    if session['turn']<constants.get('モデル通知の開始ターン',4):return [],None
+    setting=session['support_settings'];main=setting['main'];secondary=setting['secondary']
+    x,bounds=features(session,player,history,distribution)
+    previous=history[-1] if history else None
+    age=session['turn']-1-player['published_turn'] if player.get('published_turn') is not None else None
+    ctx=dict(x=x,bounds=bounds,previous=previous,age=age,history=history)
+    m,z=condition(main,ctx),condition(secondary,ctx)
+    known=[c for c in (main,secondary) if c['key']!='なし']
+    relevant={FACTOR[c['key']] for c in known}
+    relevant.update(session.get('accepted_traits',[]))
+    ids=[];fields={}
+    add=lambda name:ids.append(name) if name not in ids else None
+    both=m is True and z is True
+    action=lambda c:1 if c.get('action')=='投資' else 0 if c.get('action')=='非投資' else None
+    mismatch=lambda c,a:a is True and action(c) is not None and action(c)!=choice
+    if both and action(main) is not None and action(secondary) is not None and action(main)!=action(secondary):add('C_CONFLICT')
+    elif mismatch(main,m) and mismatch(secondary,z):add('C_BOTH')
+    else:
+        if mismatch(main,m):add('C_MAIN')
+        if mismatch(secondary,z):add('C_SUB')
+    if m is True and action(main) is None:add('C_MAIN_CHECK')
+    if z is True and action(secondary) is None:add('C_SUB_CHECK')
+    if any(c['key']!='なし' and a is None for c,a in [(main,m),(secondary,z)]):add('C_UNKNOWN')
+    if 'N' in relevant and previous:add('N_PAST')
+    if 'SF' in relevant and previous:add({'Success':'SF_SUCCESS','Failure':'SF_FAILURE','Not Invest':'SF_NONE'}[previous['result']])
+    public=bool(relevant.intersection({'R','T','D'}) or setting['goal'] in ('１位','上位４位','最下位回避'))
+    if public:add('PUBLIC_NONE' if age is None else 'PUBLIC_FRESH' if age==0 else 'PUBLIC_OLD')
+    if 'D' in relevant and x['D']==1:add('PUBLIC_NEXT')
+    profile=session['participant_profile']
+    predicted=probability(profile['prediction'],x)
+    if predicted<=constants.get('投資予測の下限',.2) and choice==1:add('MODEL_LOW')
+    if predicted>=constants.get('投資予測の上限',.8) and choice==0:add('MODEL_HIGH')
+    direction,streak=rt_state(session,player,history,rt,constants)
+    first=constants.get('時間のカウント開始',4)+constants.get('時間の連続回数',3)-1
+    if session['turn']>=first and streak>=constants.get('時間の連続回数',3):
+        if constants.get('短時間の継続を通知','はい')=='はい' and direction=='short':add('TIME_SHORT')
+        if constants.get('長時間の継続を通知','はい')=='はい' and direction=='long':add('TIME_LONG')
+    if 'H' in relevant:
+        hc=next((c for c in known if c['key']=='投資履歴'),{'method':'rate'})
+        trend,history_text=history_trend(hc,history)
+        add('H_INVEST' if trend=='投資傾向' else 'H_HOLD' if trend=='非投資傾向' else 'H_PENDING')
+        fields['履歴説明']=history_text
+    wealth=player['wealth'];remaining=session.get('main_turns',16)-session['turn']
+    target=setting['target'];goal=setting['goal']
+    if goal=='到達資産':
+        hold=wealth*1.1**(remaining+1);fail_hold=wealth*1.1**remaining
+        success=wealth*1.16**(remaining+1);hold_success=wealth*1.1*1.16**remaining
+        if wealth>=target:add('GOAL_REACHED')
+        elif hold>=target:add('GOAL_MARGIN' if fail_hold>=target else 'GOAL_SAFE')
+        elif success<target:add('GOAL_IMPOSSIBLE')
+        elif hold_success<target:add('GOAL_NEED')
+        else:add('GOAL_OPTIONS')
+        fields.update(目標額=round(target),非投資到達=round(hold))
+    if goal in ('１位','上位４位','最下位回避'):
+        inside=None
+        if goal=='最下位回避':inside=None if bounds['bottom'] is None else not bounds['bottom']
+        elif bounds['rank']:
+            threshold=1 if goal=='１位' else 4
+            low,high=bounds['rank'];inside=True if high<=threshold else False if low>threshold else None
+        add('RANK_PENDING' if inside is None else 'RANK_INSIDE' if inside else 'RANK_OUTSIDE')
+    if goal=='最大罰金':
+        n=sum(r['executed_choice']==1 for r in history);k=n+choice;budget=setting['budget']
+        before=80*n;after=80*k
+        if before>budget:add('BUDGET_OLD_OVER')
+        elif after>budget:add('BUDGET_NEW_OVER')
+        elif k==0:add('BUDGET_ZERO')
+        elif after==budget:add('BUDGET_EDGE')
+        else:add('BUDGET_WITHIN')
+        allowed=min(8,int(budget/(10*k))) if k else 8
+        if k and allowed<5:add('BUDGET_TOP4')
+        elif k and allowed<8:add('BUDGET_RANK')
+        fields.update(予算額=round(budget),今回前上限=before,選択後上限=after,選択後回数=k,許容順位=allowed,超過開始順位=allowed+1)
+    matched=any(a is True and action(c)==choice for c,a in [(main,m),(secondary,z)])
+    consistent=matched and not any(mismatch(c,a) or (c['key']!='なし' and a is None) for c,a in [(main,m),(secondary,z)])
+    if consistent:add('CRITERION_MATCH' if ids else 'NORMAL_MATCH')
+    if not ids:add('NORMAL_OTHER')
+    fields.update(主基準=describe(main),副基準=describe(secondary),直前人数=x['N'],公開経過=age,
+                  今回非投資=round(wealth*1.1),今回成功=round(wealth*1.16),今回失敗=round(wealth))
+    texts={row['id']:row['text'] for row in rules['scenes']}
+    result=[]
+    for name in ids:
+        if name not in texts:continue  # Disabled scenes are intentionally absent.
+        text=texts[name]
+        if name in ('H_INVEST','H_HOLD'):text='{履歴説明}。今回も同じ理由で進めるか、別の条件も見てみるか確認できます。'
+        if name=='H_PENDING':text='{履歴説明}。設定した履歴条件との照合は保留し、ほかの情報も確認できます。'
+        if name in ('MODEL_LOW','MODEL_HIGH') and session.get('condition')!='normal':
+            text+=' 今回は成功抽選の条件も異なるため、条件に合わせて方針を変えることもできます。'
+        for key,value in fields.items():text=text.replace('{'+key+'}',str(value))
+        if '{' in text:raise ValueError('支援文の設定に未対応の差し込み項目があります。')
+        result.append(dict(id=name,group=GROUPS[name.split('_')[0]],text=text))
+    return result,direction
