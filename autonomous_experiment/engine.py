@@ -14,6 +14,7 @@ from pathlib import Path
 from storage import Postgres,is_postgres
 from followup import FollowupMixin,winners as followup_winners
 import support
+from external_forms import load_config as load_external_forms
 
 TIMING_PROFILES = {
     'pilot20': dict(decision=20, result=15, rest=120),
@@ -23,6 +24,8 @@ TIMING_PROFILES = {
 }
 SETTLEMENT_RULE = 'rank-weighted-fine-20261222'
 SETTLEMENT_RULES = {
+    'rank-reward-no-fine-20261228': dict(rewards={1:3000,2:1500,3:1000}, fine_from_rank=9,
+                                      fine_per_investment=0),
     'rank-reward-fine-20261221': dict(rewards={1:3000,2:1500,3:1000}, fine_from_rank=5,
                                     fine_per_investment=100),
     SETTLEMENT_RULE: dict(rewards={1:3000,2:1500,3:1000}, fine_from_rank=5,
@@ -55,11 +58,12 @@ def digest(value):
 
 
 class Experiment(FollowupMixin):
-    def __init__(self, path, profile_bundle=None, support_rules=None):
+    def __init__(self, path, profile_bundle=None, support_rules=None, external_forms=None):
         self.database_url = str(path) if is_postgres(path) else None
         self.path = None if self.database_url else Path(path).resolve()
         self.profile_bundle = profile_bundle
         self.support_rules = support_rules
+        self.external_forms = load_external_forms() if external_forms is None else external_forms
         if self.path:self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as db:
             if not self.database_url:db.execute('PRAGMA journal_mode=WAL')
@@ -197,6 +201,8 @@ class Experiment(FollowupMixin):
             if s['phase'] not in ('lobby','ready','break'):
                 raise ValueError('現在は準備確認の段階ではありません。')
             p = self.player(s,token)
+            if s.get('external_surveys_enabled') and s['phase']=='break' and not s.get('survey_acknowledgements',{}).get(f"game:{s['game']}"):
+                raise ValueError('今回のゲーム後アンケートの送信確認を先に行ってください。')
             if s.get('study_id'):s['last_seen']=now
             p['ready'] = True
             self.event(db,s,'ready',{'player_id':p['id']},now)
@@ -352,6 +358,7 @@ class Experiment(FollowupMixin):
                 initial_choice=c.get('initial_choice'),final_choice_time=c.get('final_choice_time'),
                 finalization_source=c.get('finalization_source','deadline' if c['source']=='timeout' else 'submitted'),
                 condition=s.get('condition','normal'),study_id=s.get('study_id'),main_turns=s.get('main_turns',16),
+                fine_enabled=s.get('fine_enabled'),is_test=s.get('is_test',False),
                 profile_version=s.get('profile_version'),support_rules_version=s.get('rules',{}).get('version'),
                 prediction_model=s.get('participant_profile',{}).get('prediction',{}).get('model') if not p['bot'] else None,
                 bot_model=(p.get('profile') or {}).get('bot_prediction',{}).get('model') if p['bot'] else None,
@@ -390,7 +397,7 @@ class Experiment(FollowupMixin):
                     for r in game_records)
                 record['hypothetical_settlement']=hypothetical_settlement(
                     s['settlement_rule'],record['rank_after'],record['game_investment_count'])
-                if s.get('study_id') and not p['bot'] and s['support_settings']['goal']=='最大罰金':
+                if s.get('study_id') and s.get('fine_enabled',True) and not p['bot'] and s['support_settings']['goal']=='最大罰金':
                     fine=max(0,-record['hypothetical_settlement']['signed_amount_yen'])
                     budget=s['support_settings']['budget'];name='BUDGET_FINAL_OK' if fine<=budget else 'BUDGET_FINAL_OVER'
                     template=next((r['text'] for r in s['rules']['scenes'] if r['id']==name),'')
@@ -599,6 +606,10 @@ class Experiment(FollowupMixin):
                                      if not p['bot'] and not p['ready']],
                                  'settlement_rule':s.get('settlement_rule')})
                 result[-1].update(study_id=s.get('study_id'),main_turns=s.get('main_turns',16),
+                                  fine_enabled=s.get('fine_enabled'),is_test=s.get('is_test',False),
+                                  external_surveys_enabled=s.get('external_surveys_enabled',False),
+                                  survey_post_confirmed=bool(s.get('survey_acknowledgements',{}).get(f"game:{s['game']}")),
+                                  questionnaire_status=s.get('questionnaire_status'),
                                   participant_labels=[p.get('label','') for p in s['players'] if not p['bot']])
             return result
 

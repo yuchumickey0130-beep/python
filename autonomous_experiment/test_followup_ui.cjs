@@ -42,5 +42,16 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert(end.includes('記録を保存しました'));assert(!end.includes('form'));assert.equal(ui.panel(completed),'');
  assert.equal(elements.get('pause-followup').hidden,true);
  assert(requests.every(r=>!r.path.includes('survey')));
+ const noFine=mount({...state,fine_enabled:false});
+ assert(noFine.includes('今回は罰金なし'));
+ assert(!noFine.includes('value="最大罰金"'));
+ const wait=mount({...state,phase:'break',durations:{rest:120},external_surveys:{enabled:true,post_game_confirmed:false,post_game_url:null,test_bypass:false}});
+ assert(wait.includes('フォーム準備中'));assert(!wait.includes('id="ready"'));assert(!wait.includes('id="survey-confirm"'));
+ const demo=mount({...state,phase:'break',durations:{rest:2},external_surveys:{enabled:true,post_game_confirmed:false,post_game_url:null,test_bypass:true}});
+ assert(demo.includes('TEST用：アンケートを省略'));
+ const last=mount({...completed,external_surveys:{enabled:true,post_game_confirmed:true,final_confirmed:false,final_url:null,test_bypass:false}});
+ assert(last.includes('最終比較アンケート'));assert(!last.includes('この画面は閉じて構いません'));
+ const finalDone=mount({...completed,external_surveys:{enabled:true,post_game_confirmed:true,final_confirmed:true}});
+ assert(finalDone.includes('この画面は閉じて構いません'));
  console.log('Study UI: settings submit correctly, zero budget is valid, and three games finish without a questionnaire.');
 })().catch(e=>{console.error(e);process.exitCode=1});

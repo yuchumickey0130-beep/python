@@ -150,6 +150,8 @@ class ExperimentApp:
             engine.update_support_settings(data['code'],token,data['settings'])
         elif path == '/api/followup/presence':
             engine.presence(data['code'],token,resume=data.get('resume') is True,pause=data.get('pause') is True)
+        elif path == '/api/followup/survey-confirm':
+            engine.acknowledge_external_survey(data['code'],token,data.get('kind'))
         elif path == '/api/stop':
             engine.stop(data['code'], token=token)
         elif path == '/api/ready':

@@ -212,7 +212,7 @@ def messages(session,player,history,choice,rt,rules,distribution):
             threshold=1 if goal=='１位' else 4
             low,high=bounds['rank'];inside=True if high<=threshold else False if low>threshold else None
         add('RANK_PENDING' if inside is None else 'RANK_INSIDE' if inside else 'RANK_OUTSIDE')
-    if goal=='最大罰金':
+    if goal=='最大罰金' and session.get('fine_enabled',True):
         n=sum(r['executed_choice']==1 for r in history);k=n+choice;budget=setting['budget']
         before=80*n;after=80*k
         if before>budget:add('BUDGET_OLD_OVER')

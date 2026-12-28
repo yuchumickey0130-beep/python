@@ -30,6 +30,7 @@ class FollowupTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.path=Path(self.tmp.name)/'synthetic.sqlite3'
         self.engine=Experiment(self.path,profile_bundle=bundle(),support_rules=read_support_rules())
         self.invites=self.engine.create_followup_study(now=0)
+        with self.engine.study('support-20270115') as (_,c):c['external_surveys_enabled']=False
     def tearDown(self):self.tmp.cleanup()
     def start(self,index=0,now=0):
         invite=self.invites['invitations'][index]
@@ -69,11 +70,16 @@ class FollowupTests(unittest.TestCase):
         with self.assertRaises(PermissionError):self.engine.view(code,token)
 
     def test_each_order_is_assigned_once_before_repetition(self):
+        with self.engine.study('support-20270115') as (_,c):c['lottery_policy']='legacy_three'
         orders=[]
         for n in range(6):
             code,_,_=self.start(n)
             with self.engine.transaction(code) as (_,s):orders.append(tuple(s['condition_order']))
         self.assertEqual(len(set(orders)),6)
+
+    def test_new_study_uses_normal_lottery_for_all_three_games(self):
+        code,_,_=self.start()
+        with self.engine.transaction(code) as (_,s):self.assertEqual(s['condition_order'],['normal']*3)
 
     def test_common_entry_uses_full_id_and_reuses_the_same_progress(self):
         with self.engine.study('support-20270115') as (_,c):

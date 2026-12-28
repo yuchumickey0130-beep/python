@@ -11,6 +11,7 @@ import time
 from contextlib import contextmanager
 from urllib.parse import urlencode
 import support
+from external_forms import prefilled_link
 
 CONDITIONS=('bot_advantage','normal','human_advantage')
 COMMON_STUDY='support-20270115'
@@ -68,8 +69,18 @@ class FollowupMixin:
             db.execute('BEGIN IMMEDIATE')
             existing=db.execute('SELECT config FROM followup_studies WHERE id=?',(study_id,)).fetchone()
             if not existing:
-                config=dict(id=study_id,version='followup-20261226',main_turns=11,games=3,public_gaps=[1,2,3,4],
+                fine_by_person={}
+                for profile in self.profile_bundle['profiles']:
+                    fine=profile.get('training_fine_enabled')
+                    if type(fine) is not bool:
+                        cohort=profile.get('cohort')
+                        if cohort in ('previous','current'):fine=cohort=='current'
+                        elif self.profile_bundle['version'].upper().startswith('SYNTHETIC'):fine=True
+                        else:raise ValueError('学習時の罰金設定をプロフィールに登録してください。')
+                    fine_by_person[profile['id']]=fine
+                config=dict(id=study_id,version='followup-normal-fine-20261228',main_turns=11,games=3,public_gaps=[1,2,3,4],
                     durations=dict(decision=60,result=15,rest=120),due='2027-01-15',order_cursor=0,
+                    lottery_policy='normal',fine_by_person=fine_by_person,external_surveys_enabled=True,
                     secret=secrets.token_hex(32),bundle=copy.deepcopy(self.profile_bundle),rules=copy.deepcopy(self.support_rules))
                 if len(config['bundle']['profiles'])<7:raise ValueError('相手候補のモデルが不足しています。')
                 db.execute('INSERT INTO followup_studies(id,created,config) VALUES(?,?,?)',(study_id,now,json.dumps(config,ensure_ascii=False)))
@@ -94,7 +105,7 @@ class FollowupMixin:
         if not row:raise ValueError('案内リンクを確認してください。')
         c=json.loads(row['config'])
         return dict(study_id=study_id,main_turns=c['main_turns'],games=3,due=c['due'],durations=c['durations'],
-            version=c['version'],conditions=CONDITION_NAMES)
+            version=c['version'],conditions={'normal':'通常'} if c.get('lottery_policy')=='normal' else CONDITION_NAMES)
 
     def common_followup_meta(self):
         try:meta=self.followup_meta(COMMON_STUDY)
@@ -104,7 +115,7 @@ class FollowupMixin:
     def start_common_followup(self,label,consent,now=None):
         if not isinstance(label,str):raise ValueError('参加者IDを確認してください。')
         label=label.strip().upper()
-        study=COMMON_TEST_STUDY if label=='TEST' else COMMON_STUDY
+        study=COMMON_TEST_STUDY if label in ('TEST','TEST0') else COMMON_STUDY
         return self.start_followup(study,'',label,consent,now=now,common_entry=True)
 
     def start_followup(self,study_id,invite,label,consent,now=None,*,common_entry=False):
@@ -120,7 +131,7 @@ class FollowupMixin:
                 valid=(study_id in (COMMON_STUDY,COMMON_TEST_STUDY) and len(normalized)>=4 and
                        person in {p['id'] for p in c['bundle']['profiles']})
                 if study_id==COMMON_TEST_STUDY:
-                    valid=valid and normalized=='TEST' and c['version'].startswith('SYNTHETIC')
+                    valid=valid and normalized in ('TEST','TEST0') and c['version'].startswith('SYNTHETIC')
                 if not valid:raise ValueError('参加者IDを確認してください。')
             elif not person or not secrets.compare_digest(invite,self.invitation(c,person)):
                 raise ValueError('案内リンクと参加者IDの組み合わせを確認してください。')
@@ -133,20 +144,26 @@ class FollowupMixin:
                 db.execute('UPDATE sessions SET state=? WHERE id=?',(json.dumps(s,ensure_ascii=False),s['id']))
                 return dict(code=s['code'],token=token,resumed=True,study_id=study_id)
             profile=next(p for p in c['bundle']['profiles'] if p['id']==person)
-            orders=list(itertools.permutations(CONDITIONS))
-            if 'orders' not in c:
-                random.Random(c['secret']).shuffle(orders);c['orders']=[list(x) for x in orders]
-            order=c['orders'][c['order_cursor']%6];c['order_cursor']+=1
+            if c.get('lottery_policy')=='normal':order=['normal']*3
+            else:
+                orders=list(itertools.permutations(CONDITIONS))
+                if 'orders' not in c:
+                    random.Random(c['secret']).shuffle(orders);c['orders']=[list(x) for x in orders]
+                order=c['orders'][c['order_cursor']%6]
+            c['order_cursor']+=1
+            fine=c.get('fine_by_person',{}).get(person,True)
             s=dict(id=secrets.token_hex(16),code=secrets.token_hex(4).upper(),seed=secrets.token_hex(16),created=now,
                 mode='bot',rt_feedback=False,phase='setup_primary',stage='main',game=1,turn=1,deadline=None,
                 players=[self.new_player(i+2,bot=True) for i in range(7)],choices={},tentative_choices={},
                 durations=c['durations'],timing_profile='bot_self_paced',decision_progression='confirmed',
                 protocol_version=c['version'],sound_notifications=False,games=3,main_turns=c['main_turns'],
-                public_gaps=c['public_gaps'],settlement_rule='rank-weighted-fine-20261222',interrupted_reason=None,
+                public_gaps=c['public_gaps'],fine_enabled=fine,
+                settlement_rule='rank-weighted-fine-20261222' if fine else 'rank-reward-no-fine-20261228',interrupted_reason=None,
                 study_id=study_id,due=c['due'],condition_order=order,condition=order[0],
                 is_test=c['version'].startswith('SYNTHETIC'),
                 participant_profile=copy.deepcopy(profile),bot_pool=copy.deepcopy(c['bundle']['profiles']),
                 rules=copy.deepcopy(c['rules']),profile_version=c['bundle']['version'],
+                external_surveys_enabled=c.get('external_surveys_enabled',False),survey_acknowledgements={},support_review=[],
                 last_seen=now,timing_interrupted=False,accepted_traits=[],consent=dict(at=now,version=c['version']),
                 support_settings=dict(goal='固定しない',target=0,budget=0,main={'key':'なし'},secondary={'key':'なし'}))
             p=self.new_player(1,token=token);p['label']=label.strip();s['players'].append(p)
@@ -163,6 +180,7 @@ class FollowupMixin:
             if s.get('study_id') is None or s['phase']!=expected.get(step):raise ValueError('設定画面を確認してください。')
             if step in ('primary','game'):
                 settings=support.validate_settings(data['settings'])
+                if not s.get('fine_enabled',True) and settings['goal']=='最大罰金':raise ValueError('この回は罰金なしのため、別の目標を選んでください。')
                 if step=='primary':settings['secondary']={'key':'なし'}
                 s['support_settings']=settings
                 s['last_seen']=now
@@ -187,7 +205,9 @@ class FollowupMixin:
             if not s.get('study_id'):raise ValueError('この回では基準変更を利用できません。')
             allowed=s['phase'] in ('result','break','game_setup') or (s['phase']=='decision' and p['id'] in s.get('tentative_choices',{}))
             if not allowed:raise ValueError('判断中は基準の編集をロックしています。仮選択後に変更できます。')
-            s['pending_support_settings']=support.validate_settings(settings)
+            settings=support.validate_settings(settings)
+            if not s.get('fine_enabled',True) and settings['goal']=='最大罰金':raise ValueError('この回は罰金なしのため、別の目標を選んでください。')
+            s['pending_support_settings']=settings
             self.event(db,s,'criteria_changed_for_next_turn',{'settings':s['pending_support_settings'],'game':s['game'],'turn':s['turn']},now)
 
     def followup_prepare_game(self,db,s,now):
@@ -243,19 +263,56 @@ class FollowupMixin:
                 s.update(phase=phase,deadline=now+remaining,phase_started=now-(s['durations']['decision' if phase=='decision' else 'result']-remaining))
                 self.event(db,s,'followup_resumed',{},now)
 
+    def external_survey_state(self,s,p):
+        enabled=s.get('external_surveys_enabled',False)
+        post_url=final_url=None
+        if enabled and s['phase'] in ('break','followup_games_finished'):
+            post_url=prefilled_link(self.external_forms,'post_game',p['label'],s['game'],s['code'])
+            if s['phase']=='followup_games_finished':
+                final_url=prefilled_link(self.external_forms,'final',p['label'],s['game'],s['code'])
+        ack=s.get('survey_acknowledgements',{})
+        return dict(enabled=enabled,post_game_url=post_url,final_url=final_url,
+            post_game_confirmed=bool(ack.get(f"game:{s['game']}")),final_confirmed=bool(ack.get('final')),
+            test_bypass=s.get('is_test',False))
+
+    def acknowledge_external_survey(self,code,token,kind,now=None):
+        now=time.time() if now is None else now
+        with self.transaction(code) as (db,s):
+            p=self.player(s,token)
+            if not s.get('external_surveys_enabled') or s['phase'] not in ('break','followup_games_finished'):
+                raise ValueError('現在はアンケートの送信確認の段階ではありません。')
+            if kind not in ('post_game','final'):raise ValueError('アンケートの種類を確認してください。')
+            info=self.external_survey_state(s,p)
+            if kind=='final' and (s['phase']!='followup_games_finished' or not info['post_game_confirmed']):
+                raise ValueError('ゲーム後アンケートの送信確認を先に行ってください。')
+            if not info[kind+'_url'] and not s.get('is_test'):
+                raise ValueError('フォーム準備中です。公開されるまでお待ちください。')
+            key=f"game:{s['game']}" if kind=='post_game' else 'final'
+            status='self_reported' if info[kind+'_url'] else 'test_bypass'
+            if key not in s.setdefault('survey_acknowledgements',{}):
+                s['survey_acknowledgements'][key]=dict(at=now,status=status)
+                self.event(db,s,'external_survey_confirmation',dict(kind=kind,game=s['game'],status=status),now)
+            if kind=='final':s['questionnaire_status']='external_self_reported' if status=='self_reported' else 'test_bypass'
+
     def advance_followup(self,db,s,now):
         phase=s['phase']
         if phase in ('decision','result') and now-s.get('last_seen',now)>15:
             self.pause_followup_state(db,s,now,'connection_inactive');return True
         if phase=='result' and now>=s['deadline'] and s['turn']==s['main_turns']:
+            if s.get('external_surveys_enabled'):
+                human=next(p for p in s['players'] if not p['bot'])
+                records=[json.loads(r[0]) for r in db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=? ORDER BY turn',
+                    (s['id'],'main',s['game'],human['id']))]
+                s.setdefault('support_review',[]).append(dict(game=s['game'],turns=[dict(turn=r['period'],messages=r.get('support_messages',[])) for r in records if r.get('support_messages')]))
             s.update(phase='followup_games_finished' if s['game']==s['games'] else 'break',
                      deadline=None if s['game']==s['games'] else now+s['durations']['rest'],game_ended_at=now)
             for p in s['players']:p['ready']=p['bot']
             if s['game']==s['games']:
-                s['games_completed_at']=now;s['questionnaire_status']='not_configured'
+                s['games_completed_at']=now;s['questionnaire_status']='external_pending' if s.get('external_surveys_enabled') else 'not_configured'
             return True
         if phase=='break':
-            if now>=s['deadline'] and all(p['ready'] for p in s['players']):
+            survey_ok=not s.get('external_surveys_enabled') or s.get('survey_acknowledgements',{}).get(f"game:{s['game']}")
+            if now>=s['deadline'] and survey_ok and all(p['ready'] for p in s['players']):
                 s.update(game=s['game']+1,phase='game_setup',deadline=None)
                 s['condition']=s['condition_order'][s['game']-1]
                 if s.get('pending_support_settings'):s['support_settings']=s.pop('pending_support_settings')
@@ -270,7 +327,9 @@ class FollowupMixin:
             for c in s['participant_profile'].get('trait_candidates',[]):
                 pair=TRAIT_TEXT[c['factor']]
                 candidates.append(dict(factor=c['factor'],text='過去のモデルでは、'+pair[0 if c['direction']>0 else 1]+'が候補として見られました。'))
-        return dict(study_id=s['study_id'],is_test=s.get('is_test',False),due=s['due'],main_turns=s['main_turns'],condition=s['condition'],
+        return dict(study_id=s['study_id'],is_test=s.get('is_test',False),fine_enabled=s.get('fine_enabled',True),
+            external_surveys=self.external_survey_state(s,p),support_review=s.get('support_review',[]) if s['phase']=='followup_games_finished' else [],
+            due=s['due'],main_turns=s['main_turns'],condition=s['condition'],
             condition_name=CONDITION_NAMES[s['condition']],condition_table=[dict(n=n,human=win_probability(s['condition'],n)) for n in range(5,9)],
             support_settings=s['support_settings'],pending_support_settings=s.get('pending_support_settings'),
             end_support_messages=p.get('end_support_messages',[]),
