@@ -1,6 +1,6 @@
 /* Researcher-configured study UI. Individual models never enter this file. */
 window.followupUI=(()=>{
-  let launch=null,presenceBusy=false;
+  let launch=null,presenceBusy=false,commonPending=null;
   const phases=new Set(['setup_primary','setup_profile','game_setup','followup_games_finished','paused']);
   const criteria=['なし','直前人数','直前成否','公開順位','公開首位差','公開からの経過','次の公開まで','投資履歴'];
   const goals=['固定しない','到達資産','１位','上位４位','最下位回避','最大罰金'];
@@ -66,17 +66,26 @@ window.followupUI=(()=>{
     $('pause-followup').hidden=!s.study_id||!['decision','result'].includes(s.phase);
     $('pause-followup').onclick=()=>act(()=>post('/api/followup/presence',{pause:true}));
   }
-  function configure(value){
-    if(!value?.study||!value?.invite)return;
-    if(launch?.invite===value.invite)return;
-    launch=value;authStorageKey='repeat-investment-followup-'+launch.invite;savedAuth=stored(authStorageKey);auth=null;showEntry();
+  async function configure(value){
+    if(!value?.study&&!value?.invite){
+      if(launch)return;
+      if(!commonPending)commonPending=api('/api/followup/common/meta').then(meta=>{
+        if(meta.enabled&&!launch)return configure({study:meta.study_id,common:true});
+      }).catch(()=>{});
+      return commonPending;
+    }
+    if(!value?.study||(!value?.invite&&!value?.common))return;
+    if(launch?.study===value.study&&launch?.invite===value.invite&&launch?.common===value.common)return;
+    launch=value;authStorageKey='repeat-investment-followup-'+(launch.common?'common':launch.invite);savedAuth=stored(authStorageKey);auth=null;showEntry();
     $('code').closest('label').hidden=true;
     $('code').required=false;
+    if(launch.common){$('participant-id').placeholder='配布されたIDをすべて入力';$('participant-id').pattern='[A-Za-z0-9_\\-]{4,32}';}
     $('followup-notice').hidden=false;
     $('followup-notice').innerHTML=`<h3>支援システムの試用</h3><p>案内された参加者IDを入力してください。基本設定は自動で割り当てられます。</p><details><summary>説明と同意</summary><p>経済的なリスクを伴う選択の傾向と、本人の目標・基準に沿う支援の使われ方を調べる研究です。18歳以上の、案内を受けた方を対象とします。</p><p>過去の実験記録から準備したモデルを用い、11ターンの対Botゲームを３回行います。有利・通常・不利の抽選条件を体験します。順番は自動で決まり、各ゲーム前に条件を説明します。途中で日を分けて続けられます。回答の目安は2027年１月15日です。</p><p>選択、資産、判断時間・結果確認時間、支援の提示、基準の変更を記録します。支援は利益を保証するものではなく、最終的な選択はご自身で行います。実際の報酬の支払いや罰金の徴収はありません。</p><p>参加は任意です。参加しないこと、途中でやめることによる不利益はありません。</p><p>記録は研究用IDで管理し、氏名等の対応情報と分けます。Streamlitと外部の非公開データベースを利用し、研究担当者が管理します。卒業論文・修士段階の同じ研究目的の解析・研究発表に用い、個人を特定できる形では公表しません。</p><p>実施者：安立優月／研究責任者：清野健。問い合わせや参加・データ利用の撤回は、案内メッセージへの返信でお知らせください。個別削除の申し出は最終参加の翌日から14日以内にお願いします。画面の「中止」は記録の削除とは別です。</p></details><p><label><input type="checkbox" id="followup-consent">説明を読み、任意の参加と記録の研究利用に同意します</label></p><button id="reenter-followup" type="button" class="small">IDを入力して入り直す</button>`;
     $('join-form').onsubmit=e=>{e.preventDefault();act(async()=>{
-      const result=await api('/api/followup/start',{study:launch.study,invite:launch.invite,participant_label:$('participant-id').value.trim(),consent:$('followup-consent').checked});
-      auth={code:result.code,token:result.token,study_id:launch.study};savedAuth=auth;localStorage.setItem(authStorageKey,JSON.stringify(auth));key='';phaseKey='';await poll();
+      const path=launch.common?'/api/followup/common/start':'/api/followup/start';
+      const result=await api(path,{...(launch.common?{}:{study:launch.study,invite:launch.invite}),participant_label:$('participant-id').value.trim(),consent:$('followup-consent').checked});
+      auth={code:result.code,token:result.token,study_id:result.study_id||launch.study};savedAuth=auth;localStorage.setItem(authStorageKey,JSON.stringify(auth));key='';phaseKey='';await poll();
     })};
     $('reenter-followup').onclick=()=>{auth=null;savedAuth=null;state=null;localStorage.removeItem(authStorageKey);showEntry();};
   }
@@ -91,12 +100,12 @@ window.followupUI=(()=>{
   $('prepare-followup').onclick=()=>act(async()=>{
     const result=await api('/api/admin/followup/create',{},adminToken);
     const base=window.experimentPublicUrl||window.location.href.split('?')[0];
-    const links=result.invitations.map(row=>({...row,url:new URL(row.relative_url,base).href}));
-    $('followup-links').innerHTML='<p>参加者ごとに１本のリンクを送ってください。３条件の選択は参加者側には出しません。</p><button id="download-invites">案内リンク一覧を保存</button><table><tr><th>参加者ID</th><th>案内リンク</th><th>状態</th></tr>'+links.map(row=>`<tr><td>${esc(row.participant_id)}</td><td><input type="text" readonly value="${esc(row.url)}" aria-label="${esc(row.participant_id)}の案内リンク"></td><td>${row.started?'開始済み':'未開始'}</td></tr>`).join('')+'</table>';
+    const links=result.invitations;
+    $('followup-links').innerHTML='<p>全員に同じURLを送り、それぞれ配布済みの参加者IDでログインしてもらってください。３条件の順番は自動で決まります。</p><label>共通URL<input type="text" readonly value="'+esc(base)+'"></label><button id="download-invites">参加者一覧を保存</button><table><tr><th>参加者ID</th><th>状態</th></tr>'+links.map(row=>`<tr><td>${esc(row.participant_id)}</td><td>${row.started?'開始済み':'未開始'}</td></tr>`).join('')+'</table>';
     $('download-invites').onclick=()=>{
-      const csv='participant_id,invitation_url\r\n'+links.map(row=>[row.participant_id,row.url].map(v=>'"'+v.replace(/"/g,'""')+'"').join(',')).join('\r\n');
+      const csv='participant_id,started\r\n'+links.map(row=>[row.participant_id,String(row.started)].map(v=>'"'+v.replace(/"/g,'""')+'"').join(',')).join('\r\n');
       const url=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));
-      const a=document.createElement('a');a.href=url;a.download='invitation_links_private.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      const a=document.createElement('a');a.href=url;a.download='participant_status_private.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     };
   });
   return {handles:phase=>phases.has(phase),render,advice,panel,bind,configure};

@@ -13,6 +13,8 @@ from urllib.parse import urlencode
 import support
 
 CONDITIONS=('bot_advantage','normal','human_advantage')
+COMMON_STUDY='support-20270115'
+COMMON_TEST_STUDY='qa-common-entry-20261228'
 CONDITION_NAMES={'bot_advantage':'Bot有利','normal':'通常','human_advantage':'人有利'}
 TRAIT_TEXT={
  'H':('それまでの投資割合が高い場面ほど、投資を選びやすい反応','それまでの投資割合が高い場面ほど、投資を控えやすい反応'),
@@ -94,14 +96,33 @@ class FollowupMixin:
         return dict(study_id=study_id,main_turns=c['main_turns'],games=3,due=c['due'],durations=c['durations'],
             version=c['version'],conditions=CONDITION_NAMES)
 
-    def start_followup(self,study_id,invite,label,consent,now=None):
+    def common_followup_meta(self):
+        try:meta=self.followup_meta(COMMON_STUDY)
+        except ValueError:return dict(enabled=False)
+        return dict(meta,enabled=True)
+
+    def start_common_followup(self,label,consent,now=None):
+        if not isinstance(label,str):raise ValueError('参加者IDを確認してください。')
+        label=label.strip().upper()
+        study=COMMON_TEST_STUDY if label=='TEST' else COMMON_STUDY
+        return self.start_followup(study,'',label,consent,now=now,common_entry=True)
+
+    def start_followup(self,study_id,invite,label,consent,now=None,*,common_entry=False):
         now=time.time() if now is None else now
         if consent is not True:raise ValueError('説明を確認し、参加と研究利用への同意を選んでください。')
         if not isinstance(label,str) or not isinstance(invite,str):raise ValueError('案内リンクと参加者IDを確認してください。')
         token=secrets.token_urlsafe(32)
         with self.study(study_id) as (db,c):
-            person=c['bundle']['aliases'].get(label.strip().upper())
-            if not person or not secrets.compare_digest(invite,self.invitation(c,person)):
+            normalized=label.strip().upper()
+            person=c['bundle']['aliases'].get(normalized)
+            if common_entry:
+                # Shared entry accepts the distributed full ID, not a one-letter alias.
+                valid=(study_id in (COMMON_STUDY,COMMON_TEST_STUDY) and len(normalized)>=4 and
+                       person in {p['id'] for p in c['bundle']['profiles']})
+                if study_id==COMMON_TEST_STUDY:
+                    valid=valid and normalized=='TEST' and c['version'].startswith('SYNTHETIC')
+                if not valid:raise ValueError('参加者IDを確認してください。')
+            elif not person or not secrets.compare_digest(invite,self.invitation(c,person)):
                 raise ValueError('案内リンクと参加者IDの組み合わせを確認してください。')
             existing=db.execute('SELECT session_id FROM followup_enrolments WHERE study_id=? AND person_id=?',(study_id,person)).fetchone()
             if existing:
@@ -110,7 +131,7 @@ class FollowupMixin:
                 p=next(p for p in s['players'] if not p['bot']);p['token_hash']=seed(token)
                 if s['phase'] in ('decision','result'):self.pause_followup_state(db,s,now,'new_device')
                 db.execute('UPDATE sessions SET state=? WHERE id=?',(json.dumps(s,ensure_ascii=False),s['id']))
-                return dict(code=s['code'],token=token,resumed=True)
+                return dict(code=s['code'],token=token,resumed=True,study_id=study_id)
             profile=next(p for p in c['bundle']['profiles'] if p['id']==person)
             orders=list(itertools.permutations(CONDITIONS))
             if 'orders' not in c:
@@ -123,6 +144,7 @@ class FollowupMixin:
                 protocol_version=c['version'],sound_notifications=False,games=3,main_turns=c['main_turns'],
                 public_gaps=c['public_gaps'],settlement_rule='rank-weighted-fine-20261222',interrupted_reason=None,
                 study_id=study_id,due=c['due'],condition_order=order,condition=order[0],
+                is_test=c['version'].startswith('SYNTHETIC'),
                 participant_profile=copy.deepcopy(profile),bot_pool=copy.deepcopy(c['bundle']['profiles']),
                 rules=copy.deepcopy(c['rules']),profile_version=c['bundle']['version'],
                 last_seen=now,timing_interrupted=False,accepted_traits=[],consent=dict(at=now,version=c['version']),
@@ -131,7 +153,7 @@ class FollowupMixin:
             db.execute('INSERT INTO sessions(id,code,state) VALUES(?,?,?)',(s['id'],s['code'],json.dumps(s,ensure_ascii=False)))
             db.execute('INSERT INTO followup_enrolments(study_id,person_id,session_id,created) VALUES(?,?,?,?)',(study_id,person,s['id'],now))
             self.event(db,s,'followup_enrolled',{'condition_order':order,'consent_version':c['version']},now)
-            return dict(code=s['code'],token=token,resumed=False)
+            return dict(code=s['code'],token=token,resumed=False,study_id=study_id)
 
     def save_setup(self,code,token,step,data,now=None):
         now=time.time() if now is None else now
@@ -248,7 +270,7 @@ class FollowupMixin:
             for c in s['participant_profile'].get('trait_candidates',[]):
                 pair=TRAIT_TEXT[c['factor']]
                 candidates.append(dict(factor=c['factor'],text='過去のモデルでは、'+pair[0 if c['direction']>0 else 1]+'が候補として見られました。'))
-        return dict(study_id=s['study_id'],due=s['due'],main_turns=s['main_turns'],condition=s['condition'],
+        return dict(study_id=s['study_id'],is_test=s.get('is_test',False),due=s['due'],main_turns=s['main_turns'],condition=s['condition'],
             condition_name=CONDITION_NAMES[s['condition']],condition_table=[dict(n=n,human=win_probability(s['condition'],n)) for n in range(5,9)],
             support_settings=s['support_settings'],pending_support_settings=s.get('pending_support_settings'),
             end_support_messages=p.get('end_support_messages',[]),

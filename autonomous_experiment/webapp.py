@@ -17,6 +17,7 @@ class ExperimentApp:
         self.public_origin = None
         self.admin_tokens = {}
         self.login_failures = []
+        self.followup_login_failures = []
         self.lock = threading.Lock()
         self.page = Path(__file__).with_name('index.html').read_bytes()
         if public:
@@ -84,6 +85,10 @@ class ExperimentApp:
             return 200,self.engine.followup_invitations(params.get('study',['support-20270115'])[0])
         if path == '/api/followup/meta':
             return 200,self.engine.followup_meta(params.get('study',[''])[0])
+        if path == '/api/followup/common/meta':
+            if self.require_durable_followup and not self.engine.database_url:
+                return 200,dict(enabled=False)
+            return 200,self.engine.common_followup_meta()
         if path == '/api/admin/export':
             self.admin(env)
             return 200, self.engine.export_csv(params.get('id', [''])[0]), 'text/csv; charset=utf-8'
@@ -125,6 +130,20 @@ class ExperimentApp:
             return 200, {'token': engine.join(data.get('code', '').upper(), data.get('participant_label'))}
         elif path == '/api/followup/start':
             return 200,engine.start_followup(data.get('study',''),data.get('invite',''),data.get('participant_label',''),data.get('consent'))
+        elif path == '/api/followup/common/start':
+            if self.require_durable_followup and not engine.database_url:
+                raise ValueError('支援試用の記録保存先を確認してください。')
+            with self.lock:
+                now=time.monotonic()
+                self.followup_login_failures=[t for t in self.followup_login_failures if t>now-60]
+                if len(self.followup_login_failures)>=20:
+                    return 429,{'error':'しばらく待ってからログインしてください。'}
+            try:
+                result=engine.start_common_followup(data.get('participant_label',''),data.get('consent'))
+            except ValueError:
+                with self.lock:self.followup_login_failures.append(time.monotonic())
+                raise
+            return 200,result
         elif path == '/api/followup/setup':
             engine.save_setup(data['code'],token,data['step'],data['answers'])
         elif path == '/api/followup/settings':

@@ -32,10 +32,10 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert(!first.includes('自信がある'));assert(!first.includes('アンケート'));
  assert.equal(elements.get('setup-main-method').value,'累積投資率80％以上／20％以下');
  await elements.get('followup-setup').onsubmit({preventDefault(){}});
- assert.equal(requests[0].path,'/api/followup/setup');
- assert.equal(requests[0].data.answers.settings.budget,0);
- assert.equal(requests[0].data.answers.settings.main.method,'rate');
- assert(!('confidence' in requests[0].data.answers));
+ const setup=requests.find(r=>r.path==='/api/followup/setup');
+ assert.equal(setup.data.answers.settings.budget,0);
+ assert.equal(setup.data.answers.settings.main.method,'rate');
+ assert(!('confidence' in setup.data.answers));
  const completed={...state,phase:'followup_games_finished',end_support_messages:[]};
  assert(ui.handles(completed.phase));
  const end=mount(completed);

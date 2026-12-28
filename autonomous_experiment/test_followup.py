@@ -75,6 +75,47 @@ class FollowupTests(unittest.TestCase):
             with self.engine.transaction(code) as (_,s):orders.append(tuple(s['condition_order']))
         self.assertEqual(len(set(orders)),6)
 
+    def test_common_entry_uses_full_id_and_reuses_the_same_progress(self):
+        with self.engine.study('support-20270115') as (_,c):
+            c['bundle']['aliases'].update(OLD00='QA00',Q='QA00')
+        first=self.engine.start_common_followup(' qa00 ',True,now=0)
+        self.enter_game(first['code'],first['token'])
+        self.engine.tentative(first['code'],first['token'],1,1,'main',1,2,now=2)
+        with self.engine.transaction(first['code']) as (_,s):original=copy.deepcopy(s['choices'])
+        second=self.engine.start_common_followup('OLD00',True,now=3)
+        self.assertEqual(second['code'],first['code'])
+        self.assertTrue(second['resumed'])
+        self.assertEqual(second['study_id'],'support-20270115')
+        view=self.engine.view(second['code'],second['token'],now=3)
+        self.assertEqual((view['phase'],view['tentative_choice']),('paused',1))
+        with self.engine.transaction(first['code']) as (_,s):self.assertEqual(s['choices'],original)
+        self.assertEqual(len(self.engine.sessions()),1)
+        for label in ['Q','UNKNOWN','',None]:
+            with self.assertRaises(ValueError):self.engine.start_common_followup(label,True,now=4)
+        with self.assertRaises(ValueError):self.engine.start_common_followup('QA00',False,now=4)
+
+    def test_common_test_id_is_synthetic_and_separate_from_participants(self):
+        from followup import COMMON_TEST_STUDY
+        with self.engine.study('support-20270115') as (_,c):config=copy.deepcopy(c)
+        config.update(id=COMMON_TEST_STUDY,version='SYNTHETIC-COMMON')
+        config['bundle']['profiles'][0]['id']='TEST'
+        config['bundle']['aliases']={'TEST':'TEST'}
+        with self.engine.connection() as db:
+            db.execute('INSERT INTO followup_studies(id,created,config) VALUES(?,?,?)',
+                       (COMMON_TEST_STUDY,0,json.dumps(config)))
+        result=self.engine.start_common_followup('test',True,now=0)
+        view=self.engine.view(result['code'],result['token'],now=0)
+        self.assertEqual(view['study_id'],COMMON_TEST_STUDY)
+        self.assertTrue(view['is_test'])
+        self.assertFalse(any(x['started'] for x in self.engine.followup_invitations('support-20270115')['invitations']))
+
+    def test_common_meta_has_no_models_ids_or_invitation_credentials(self):
+        meta=self.engine.common_followup_meta()
+        self.assertTrue(meta['enabled'])
+        self.assertEqual(meta['main_turns'],11)
+        text=json.dumps(meta)
+        for private in ['QA00','secret','profiles','invite','intercept']:self.assertNotIn(private,text)
+
     def test_opponents_exclude_self_and_include_one_fixed_bot(self):
         code,token,_=self.start();self.enter_game(code,token)
         with self.engine.transaction(code) as (_,s):

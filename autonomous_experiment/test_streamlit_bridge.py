@@ -42,5 +42,34 @@ class StreamlitBridgeTests(unittest.TestCase):
         for message in [None,{},dict(id=10,path='/api/state'),dict(id='1',path='/api/state',token=[])]:
             self.assertEqual(dispatch_message(self.app,message)['status'],400)
 
+    def test_common_followup_entry_does_not_need_an_individual_link(self):
+        from test_followup import bundle
+        from runtime_config import read_support_rules
+        self.engine=Experiment(Path(self.folder.name)/'support.sqlite3',profile_bundle=bundle(),support_rules=read_support_rules())
+        self.app=ExperimentApp(self.engine,'synthetic-only-password')
+        self.assertFalse(self.request('/api/followup/common/meta')['body']['enabled'])
+        self.engine.create_followup_study()
+        meta=self.request('/api/followup/common/meta')
+        self.assertTrue(meta['body']['enabled'])
+        self.assertEqual(self.request('/api/followup/common/start',{'participant_label':'Q','consent':True})['status'],400)
+        data={'participant_label':'QA00','consent':True}
+        first=self.request('/api/followup/common/start',data)
+        self.assertEqual(first['status'],200)
+        second=self.request('/api/followup/common/start',data)
+        self.assertEqual(second['body']['code'],first['body']['code'])
+        self.assertTrue(second['body']['resumed'])
+        self.assertEqual(self.request('/api/admin/sessions',token=second['body']['token'])['status'],403)
+
+    def test_common_login_throttles_failed_attempts_and_never_creates_unknown_people(self):
+        from test_followup import bundle
+        from runtime_config import read_support_rules
+        self.engine=Experiment(Path(self.folder.name)/'support.sqlite3',profile_bundle=bundle(),support_rules=read_support_rules())
+        self.engine.create_followup_study()
+        self.app=ExperimentApp(self.engine,'synthetic-only-password')
+        for _ in range(20):
+            self.assertEqual(self.request('/api/followup/common/start',{'participant_label':'UNKNOWN','consent':True})['status'],400)
+        self.assertEqual(self.request('/api/followup/common/start',{'participant_label':'UNKNOWN','consent':True})['status'],429)
+        self.assertEqual(self.engine.sessions(),[])
+
 
 if __name__=='__main__':unittest.main(verbosity=2)
