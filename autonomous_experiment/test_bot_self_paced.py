@@ -28,8 +28,8 @@ class SelfPacedTests(unittest.TestCase):
     def test_new_bot_default_and_human_default_are_separate(self):
         code,token=self.room()
         view=self.engine.view(code,token)
-        self.assertEqual((view['decision_progression'],view['deadline']),('confirmed',60))
-        self.assertEqual(view['durations'],dict(decision=60,result=15,rest=120))
+        self.assertEqual((view['decision_progression'],view['deadline']),('confirmed',20))
+        self.assertEqual(view['durations'],dict(decision=20,result=15,rest=120))
         human=self.engine.create('human',now=0)
         state=next(x for x in self.engine.sessions() if x['code']==human)
         self.assertEqual((state['decision_progression'],state['durations']['decision']),('deadline',20))
@@ -56,14 +56,25 @@ class SelfPacedTests(unittest.TestCase):
         self.assertEqual(self.engine.view(code,token)['phase'],'result')
         self.engine.tick(now=23)
         view=self.engine.view(code,token)
-        self.assertEqual((view['phase'],view['turn'],view['deadline']),('decision',2,83))
+        self.assertEqual((view['phase'],view['turn'],view['deadline']),('decision',2,43))
         self.assertIsNone(view['tentative_choice'])
+
+    def test_explicit_twenty_seconds_is_confirmed_and_saved_sixty_seconds_stays_sixty(self):
+        old=self.engine.create('bot',timing_profile='bot_self_paced',now=0)
+        old_token=self.engine.join(old,'QA-OLD');self.engine.ready(old,old_token,now=0)
+        code=self.engine.create('bot',timing_profile='pilot20',now=0)
+        token=self.engine.join(code,'QA-NEW');self.engine.ready(code,token,now=0)
+        view=self.engine.view(code,token,now=0)
+        self.assertEqual((view['decision_progression'],view['durations']['decision']),('confirmed',20))
+        reopened=Experiment(self.engine.path)
+        self.assertEqual(reopened.view(old,old_token,now=0)['deadline'],60)
+        with self.assertRaises(ValueError):self.engine.create('human',timing_profile='bot_collection20')
 
     def test_deadline_adopts_last_tentative_as_a_voluntary_choice(self):
         code,token=self.room()
         self.engine.tentative(code,token,0,1,'practice',0,2,now=2)
-        self.engine.tentative(code,token,0,1,'practice',1,59,now=59)
-        self.engine.tick(now=60)
+        self.engine.tentative(code,token,0,1,'practice',1,19,now=19)
+        self.engine.tick(now=20)
         own=next(x for x in self.records() if not x['is_bot'])
         self.assertEqual((own['initial_choice'],own['executed_choice']),(0,1))
         self.assertEqual((own['choice_source'],own['response_time']),('participant',2))
@@ -72,7 +83,7 @@ class SelfPacedTests(unittest.TestCase):
 
     def test_unselected_deadline_still_records_timeout(self):
         code,token=self.room()
-        self.engine.tick(now=60)
+        self.engine.tick(now=20)
         own=next(x for x in self.records() if not x['is_bot'])
         self.assertEqual((own['executed_choice'],own['choice_source']),(0,'timeout'))
         self.assertIsNone(own['intent_choice'])
@@ -86,9 +97,9 @@ class SelfPacedTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.engine.tentative(code,token,0,1,'practice',0,1,now=4)
         for value in [float('nan'),float('inf'),True,0,-1]:
             with self.assertRaises(ValueError):self.engine.tentative(code,token,0,1,'practice',1,value,now=5)
-        self.assertFalse(self.engine.tentative(code,token,0,1,'practice',0,60,now=60))
-        self.assertFalse(self.engine.submit(code,token,0,1,'practice',1,60,now=60))
-        self.engine.tick(now=60)
+        self.assertFalse(self.engine.tentative(code,token,0,1,'practice',0,20,now=20))
+        self.assertFalse(self.engine.submit(code,token,0,1,'practice',1,20,now=20))
+        self.engine.tick(now=20)
         self.assertEqual(self.engine.view(code,token)['result']['executed_choice'],1)
 
     def test_duplicate_confirmation_has_exactly_one_result(self):
@@ -118,8 +129,8 @@ class SelfPacedTests(unittest.TestCase):
         with self.engine.transaction(code) as (_,s):s.pop('decision_progression')
         self.engine.submit(code,token,0,1,'practice',0,2,now=2)
         self.assertEqual(self.engine.view(code,token)['phase'],'decision')
-        self.engine.tick(now=60)
-        self.assertEqual(self.engine.view(code,token)['deadline'],75)
+        self.engine.tick(now=20)
+        self.assertEqual(self.engine.view(code,token)['deadline'],35)
 
     def test_new_api_defaults_and_tentative_transport_are_available(self):
         app=ExperimentApp(self.engine,'synthetic-test-password')
@@ -131,6 +142,7 @@ class SelfPacedTests(unittest.TestCase):
         request(4,'/api/ready',{'code':code},token)
         view=request(5,'/api/state?code='+code,token=token)['body']
         self.assertEqual(view['decision_progression'],'confirmed')
+        self.assertEqual(view['durations']['decision'],20)
         # Engine-level synthetic timestamps keep this test independent of sleeps.
         with self.engine.transaction(code) as (_,s):s['phase_started']-=2
         response=request(6,'/api/tentative',dict(code=code,stage='practice',game=0,turn=1,choice=1,rt=1),token)
@@ -145,7 +157,7 @@ class SelfPacedTests(unittest.TestCase):
         for _ in range(51):
             view=self.engine.view(code,token)
             self.assertEqual(view['phase'],'decision')
-            start=view['deadline']-60
+            start=view['deadline']-view['durations']['decision']
             self.engine.tentative(code,token,view['game'],view['turn'],view['stage'],1,1,now=start+1)
             self.engine.submit(code,token,view['game'],view['turn'],view['stage'],1,3,now=start+3)
             result=self.engine.view(code,token)

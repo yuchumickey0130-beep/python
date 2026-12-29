@@ -13,7 +13,7 @@ elements.get('mode').value='human';elements.get('timing-profile').value='pilot20
 const storage=()=>({getItem(){return null},setItem(){},removeItem(){}});
 let current={phase:'decision',stage:'practice',game:0,turn:1,mode:'bot',player_number:1,wealth:500,
  decision_progression:'confirmed',tentative_choice:null,submitted:false,published_distribution:null,
- time_to_public:0,deadline:60,server_time:0,durations:{decision:60,result:15,rest:120},game_summary:null};
+ time_to_public:0,deadline:20,server_time:0,durations:{decision:20,result:15,rest:120},game_summary:null};
 const context={console,window:{},localStorage:storage(),sessionStorage:storage(),performance:{now:()=>clock},Date,
  setInterval(){},document:{hidden:false,getElementById:id=>elements.get(id)||null,
  querySelectorAll:selector=>selector.includes('data-choice')?[...(elements.get('body').buttons||[]),...(selector.includes('final-choice')&&elements.has('final-choice')?[elements.get('final-choice')]:[])]:[]},
@@ -25,7 +25,7 @@ const context={console,window:{},localStorage:storage(),sessionStorage:storage()
 vm.createContext(context);vm.runInContext(script,context);
 (async()=>{
  elements.get('mode').value='bot';elements.get('mode').onchange();
- assert.equal(elements.get('timing-profile').value,'bot_self_paced');
+ assert.equal(elements.get('timing-profile').value,'bot_collection20');
  elements.get('mode').value='human';elements.get('mode').onchange();
  assert.equal(elements.get('timing-profile').value,'pilot20');
  context.input=current;vm.runInContext('state=input;auth={code:"QA",token:"synthetic"};shownAt=0;render(state)',context);

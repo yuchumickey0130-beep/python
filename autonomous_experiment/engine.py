@@ -21,6 +21,7 @@ TIMING_PROFILES = {
     'standard': dict(decision=60, result=15, rest=120),
     'quick': dict(decision=5, result=5, rest=5),
     'bot_self_paced': dict(decision=60, result=15, rest=120),
+    'bot_collection20': dict(decision=20, result=15, rest=120),
 }
 SETTLEMENT_RULE = 'rank-weighted-fine-20261222'
 SETTLEMENT_RULES = {
@@ -128,10 +129,12 @@ class Experiment(FollowupMixin):
         if mode not in ('human', 'bot'):
             raise ValueError('不明な実験モードです。')
         if timing_profile is None:
-            timing_profile = 'bot_self_paced' if mode == 'bot' and durations is None else 'pilot20'
+            timing_profile = 'bot_collection20' if mode == 'bot' and durations is None else 'pilot20'
+        elif mode == 'bot' and timing_profile == 'pilot20' and durations is None:
+            timing_profile = 'bot_collection20'
         if timing_profile not in TIMING_PROFILES:
             raise ValueError('時間設定を選び直してください。')
-        if timing_profile == 'bot_self_paced' and mode != 'bot':
+        if timing_profile in ('bot_self_paced','bot_collection20') and mode != 'bot':
             raise ValueError('確定後に進む時間設定は、対Botモードで利用してください。')
         if type(sound_notifications) is not bool:
             raise ValueError('切替音の設定を確認してください。')
@@ -146,8 +149,8 @@ class Experiment(FollowupMixin):
                  created=now, mode=mode, rt_feedback=bool(rt_feedback), phase='lobby',
                  stage='practice', game=0, turn=1, deadline=None, players=[], choices={},
                  durations=selected, timing_profile=timing_profile if durations is None else 'custom',
-                 protocol_version='bot-confirm-20261225' if timing_profile=='bot_self_paced' else 'fixed-time-20261216',
-                 decision_progression='confirmed' if timing_profile=='bot_self_paced' else 'deadline',
+                 protocol_version='bot-collection-confirm-20261229' if timing_profile=='bot_collection20' else 'bot-confirm-20261225' if timing_profile=='bot_self_paced' else 'fixed-time-20261216',
+                 decision_progression='confirmed' if timing_profile in ('bot_self_paced','bot_collection20') else 'deadline',
                  sound_notifications=sound_notifications,games=3,
                  settlement_rule=SETTLEMENT_RULE,
                  interrupted_reason=None)
