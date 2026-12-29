@@ -233,17 +233,27 @@ class Experiment(FollowupMixin):
             s['timing_interrupted']=False
         s.update(phase='decision', choices={}, tentative_choices={}, result_confirmed=[],
                  deadline=now+s['durations']['decision'], phase_started=now)
+        histories=self.game_histories(db,s) if s.get('study_id') and s['turn']>3 else {}
         for p in s['players']:
             if p['bot']:
                 if s.get('study_id'):
-                    choice,prob=self.followup_bot_choice(db,s,p)
+                    choice,prob=self.followup_bot_choice(db,s,p,histories.get(p['id'],[]))
                     s['choices'][p['id']]=dict(choice=choice,rt=None,received=now,source='bot',model_probability=prob)
                     continue
                 # A declared synthetic baseline, NOT the fitted M5-RD model.
                 rng = random.Random(digest(f"{s['seed']}:{s['stage']}:{s['game']}:{s['turn']}:{p['id']}:choice"))
                 s['choices'][p['id']] = dict(choice=int(rng.random()<0.7975198763),
                                              rt=None, received=now, source='bot')
+        if s.get('wall_clock_after_computation'):
+            now=time.time();s.update(phase_started=now,deadline=now+s['durations']['decision'])
         self.event(db,s,'decision_started',{'stage':s['stage'],'game':s['game'],'turn':s['turn']},now)
+
+    @staticmethod
+    def game_histories(db,s):
+        result={}
+        for row in db.execute('SELECT player_id,record FROM logs WHERE session_id=? AND stage=? AND game=? ORDER BY turn',(s['id'],s['stage'],s['game'])):
+            result.setdefault(row['player_id'],[]).append(json.loads(row['record']))
+        return result
 
     def tentative(self, code, token, game, turn, stage, choice, rt, now=None):
         """Store a reversible choice; it must not advance or reveal any result."""
@@ -318,6 +328,8 @@ class Experiment(FollowupMixin):
 
     def finalize(self, db, s, now):
         players = sorted(s['players'],key=lambda p:p['number'])
+        current_records={}
+        histories=self.game_histories(db,s)
         if s.get('decision_progression') == 'confirmed':
             for p in players:
                 tentative=s.get('tentative_choices',{}).get(p['id'])
@@ -335,9 +347,7 @@ class Experiment(FollowupMixin):
             fresh = p['published_turn'] == s['turn']-1
             rt, baseline, n_prior, below, notice = c['rt'],None,0,None,False
             if s['stage']=='main' and not p['bot']:
-                previous = [json.loads(row[0]) for row in db.execute(
-                    'SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=? ORDER BY turn',
-                    (s['id'],'main',s['game'],p['id']))]
+                previous = histories.get(p['id'],[])
                 valid = [x['response_time'] for x in previous
                          if x['fresh_public_before']==fresh and x['response_time'] is not None]
                 n_prior = len(valid)
@@ -361,6 +371,8 @@ class Experiment(FollowupMixin):
                 result_duration_seconds=s['durations']['result'],rest_duration_seconds=s['durations']['rest'],
                 protocol_version=s.get('protocol_version','legacy-15s'),
                 decision_progression=s.get('decision_progression','deadline'),
+                result_progression=s.get('result_progression','deadline'),
+                phase_timer_policy='after_computation' if s.get('wall_clock_after_computation') else 'legacy',
                 initial_choice=c.get('initial_choice'),final_choice_time=c.get('final_choice_time'),
                 finalization_source=c.get('finalization_source','deadline' if c['source']=='timeout' else 'submitted'),
                 condition=s.get('condition','normal'),study_id=s.get('study_id'),main_turns=s.get('main_turns',16),
@@ -388,18 +400,13 @@ class Experiment(FollowupMixin):
                 num_success=len(winners),rt_baseline_mean=baseline,rt_baseline_n=n_prior,
                 rt_below_baseline=below,rt_notice_trigger=notice,
                 rt_notice_shown=notice and s['rt_feedback'],result_review_time=None)
-            db.execute('INSERT INTO logs VALUES(?,?,?,?,?,?)',
-                (s['id'],s['stage'],s['game'],s['turn'],p['id'],json.dumps(record)))
+            current_records[p['id']]=record
         after = [p['wealth'] for p in players]
         for p in players:
-            row = db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
-                (s['id'],s['stage'],s['game'],s['turn'],p['id'])).fetchone()
-            record = json.loads(row[0]); record['group_wealths_after']=after
+            record = current_records[p['id']]; record['group_wealths_after']=after
             record['rank_after']=1+sum(w>p['wealth'] for w in after)
             if s['stage']=='main' and s['turn']==s.get('main_turns',16) and s.get('settlement_rule'):
-                game_records=[json.loads(r[0]) for r in db.execute(
-                    'SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=?',
-                    (s['id'],'main',s['game'],p['id']))]
+                game_records=histories.get(p['id'],[])+[record]
                 record['game_investment_count']=sum(
                     r.get('record_status')=='finalized' and r.get('executed_choice')==1
                     for r in game_records)
@@ -410,10 +417,11 @@ class Experiment(FollowupMixin):
                     budget=s['support_settings']['budget'];name='BUDGET_FINAL_OK' if fine<=budget else 'BUDGET_FINAL_OVER'
                     template=next((r['text'] for r in s['rules']['scenes'] if r['id']==name),'')
                     p['end_support_messages']=[dict(id=name,group='goal',text=template.replace('{確定罰金}',str(fine)).replace('{予算額}',str(round(budget))))] if template else []
-            db.execute('UPDATE logs SET record=? WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
-                (json.dumps(record),s['id'],s['stage'],s['game'],s['turn'],p['id']))
             if s['turn'] in p['schedule']:
                 p['published'],p['published_turn'] = after,s['turn']
+        db.executemany('INSERT INTO logs VALUES(?,?,?,?,?,?)',
+            [(s['id'],s['stage'],s['game'],s['turn'],p['id'],json.dumps(current_records[p['id']])) for p in players])
+        if s.get('wall_clock_after_computation'):now=time.time()
         s.update(phase='result',phase_started=now,deadline=now+s['durations']['result'])
         self.event(db,s,'result_finalized',{'stage':s['stage'],'game':s['game'],'turn':s['turn']},now)
 
@@ -552,8 +560,12 @@ class Experiment(FollowupMixin):
             record=json.loads(row[0])
             if record['result_review_time'] is None:
                 record['result_review_time']=ct
+                if s.get('result_progression')=='confirmed' and s['mode']=='bot':record['result_exit_source']='participant_confirmation'
                 db.execute('UPDATE logs SET record=? WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
                            (json.dumps(record),s['id'],stage,game,turn,p['id']))
+                if s.get('result_progression')=='confirmed' and s['mode']=='bot':
+                    s['deadline']=now
+                    self.advance(db,s,now)
 
     def view(self, code, token, now=None):
         # Polling is read-only. A WAL snapshot keeps state and result consistent
@@ -566,7 +578,7 @@ class Experiment(FollowupMixin):
             s=json.loads(stored['state'])
             p=self.player(s,token)
             row=db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
-                           (s['id'],s['stage'],s['game'],s['turn'],p['id'])).fetchone()
+                           (s['id'],s['stage'],s['game'],s['turn'],p['id'])).fetchone() if s['phase']=='result' else None
             result=None
             if s['phase']=='result' and row:
                 full=json.loads(row[0])
@@ -575,8 +587,8 @@ class Experiment(FollowupMixin):
                 result['num_failed']=full['num_invested']-full['num_success']
                 result['num_not_invested']=8-full['num_invested']
             next_public = next((t for t in p['schedule'] if t>=s['turn']),None)
-            summary_row=db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
-                                   (s['id'],'main',s['game'],s.get('main_turns',16),p['id'])).fetchone()
+            summary_row=(row if s['phase']=='result' else db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND turn=? AND player_id=?',
+                                   (s['id'],'main',s['game'],s.get('main_turns',16),p['id'])).fetchone()) if s['stage']=='main' and s['turn']==s.get('main_turns',16) else None
             summary=None
             if summary_row:
                 final=json.loads(summary_row[0])
@@ -589,6 +601,7 @@ class Experiment(FollowupMixin):
                 durations=s['durations'],timing_profile=s.get('timing_profile','legacy'),
                 settlement_rule=s.get('settlement_rule'),
                 decision_progression=s.get('decision_progression','deadline'),
+                result_progression=s.get('result_progression','deadline'),
                 tentative_choice=s.get('tentative_choices',{}).get(p['id'],{}).get('choice'),
                 player_number=p['number'],wealth=p['wealth'],ready=p['ready'],
                 joined=len(s['players']),submitted=p['id'] in s['choices'],

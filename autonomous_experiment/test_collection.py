@@ -27,7 +27,7 @@ class CollectionTests(unittest.TestCase):
         code,token=self.start()
         v=self.engine.view(code,token,now=0)
         self.assertEqual((v['study_kind'],v['phase'],v['main_turns']),('collection','collection_setup',16))
-        self.assertEqual(v['durations'],dict(decision=20,result=15,rest=120))
+        self.assertEqual(v['durations'],dict(decision=30,result=30,rest=120))
         self.assertFalse(v['fine_enabled']);self.assertFalse(v['settings_editable'])
         self.assertFalse(v['external_surveys']['enabled'])
         self.assertEqual(v['trait_candidates'],[])
@@ -54,7 +54,7 @@ class CollectionTests(unittest.TestCase):
             for turn in range(1,17):
                 self.engine.submit(code,token,game,turn,'main',turn%2,2,now=now+2)
                 self.engine.confirm_result(code,token,game,turn,'main',1,now=now+3)
-                now+=17;self.engine.tick(now=now)
+                now+=3
             v=self.engine.view(code,token,now=now)
             if game<3:
                 self.assertEqual(v['phase'],'break')
@@ -68,7 +68,7 @@ class CollectionTests(unittest.TestCase):
         human=[r for r in rows if not r['is_bot']]
         self.assertEqual(len(human),48)
         self.assertTrue(all(r['condition']=='normal' and r['fine_enabled'] and not r['support_messages'] for r in human))
-        self.assertTrue(all(r['main_turns']==16 and r['decision_duration_seconds']==20 for r in human))
+        self.assertTrue(all(r['main_turns']==16 and r['decision_duration_seconds']==30 for r in human))
         self.assertTrue(all(r['bot_model'] or r['bot_fixed_investment'] for r in rows if r['is_bot']))
         self.assertEqual(len(self.engine.followup_invitations('support-20270115')['invitations']),15)
         self.assertFalse(any(x['started'] for x in self.engine.followup_invitations('support-20270115')['invitations']))
@@ -84,7 +84,7 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual((v['phase'],v['tentative_choice']),('paused',None))
         self.engine.presence(code,again['token'],resume=True,now=100)
         with self.engine.transaction(code) as (_,s):self.assertEqual(s['choices'],choices)
-        self.assertEqual(self.engine.view(code,again['token'],now=100)['deadline'],117)
+        self.assertEqual(self.engine.view(code,again['token'],now=100)['deadline'],127)
 
     def test_registry_requires_assigned_full_id_consent_and_rejects_overwrite(self):
         for label in ('UNREGISTERED','NEW',''):
@@ -94,6 +94,48 @@ class CollectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.engine.create_collection_study({'NEW01':True},now=1)
         for bad in ({'QA00':False},{'bad space':True},{'TEST':False},{'OKAY':'no'}):
             with self.assertRaises(ValueError):self.engine.create_collection_study(bad,now=1)
+
+    def test_result_confirmation_advances_immediately_and_deadline_still_caps_at_thirty(self):
+        code,token=self.start();self.engine.save_setup(code,token,'collection',{},now=0)
+        self.engine.submit(code,token,1,1,'main',1,2,now=2)
+        self.assertEqual(self.engine.view(code,token,now=2)['deadline'],32)
+        self.engine.confirm_result(code,token,1,1,'main',3,now=5)
+        v=self.engine.view(code,token,now=5)
+        self.assertEqual((v['phase'],v['turn'],v['deadline']),('decision',2,35))
+        row=next(r for r in self.engine.records(self.engine.sessions()[0]['id']) if not r['is_bot'])
+        self.assertEqual((row['result_review_time'],row['result_exit_source']),(3,'participant_confirmation'))
+        self.engine.presence(code,token,now=25);self.engine.tick(now=35)
+        v=self.engine.view(code,token,now=35)
+        self.assertEqual((v['phase'],v['deadline']),('result',65))
+        self.engine.presence(code,token,now=55);self.engine.tick(now=64.99)
+        self.assertEqual(self.engine.view(code,token,now=64.99)['phase'],'result')
+        self.engine.tick(now=65)
+        self.assertEqual(self.engine.view(code,token,now=65)['turn'],3)
+
+    def test_live_clock_starts_after_opponent_computation(self):
+        from unittest.mock import patch
+        code,token=self.start();clock=[100.]
+        original=self.engine.followup_bot_choice
+        def slow(db,s,p,history=None):
+            clock[0]+=1
+            return original(db,s,p,history)
+        with self.engine.transaction(code) as (_,s):s['wall_clock_after_computation']=True
+        with patch('engine.time.time',side_effect=lambda:clock[0]),patch.object(self.engine,'followup_bot_choice',side_effect=slow):
+            self.engine.save_setup(code,token,'collection',{},now=100)
+        self.assertEqual(self.engine.view(code,token,now=107)['deadline'],137)
+
+    def test_timing_update_preserves_completed_records_and_uses_new_limits_after_resume(self):
+        with self.engine.study(COLLECTION_STUDY) as (_,c):c['durations'].update(decision=20,result=15);c['result_progression']='deadline';c.pop('timing_revision',None)
+        code,token=self.start();self.engine.save_setup(code,token,'collection',{},now=0)
+        self.engine.submit(code,token,1,1,'main',1,2,now=2)
+        self.engine.presence(code,token,pause=True,now=4)
+        before=self.engine.records(self.engine.sessions()[0]['id'])
+        with self.engine.study(COLLECTION_STUDY) as (_,c):c['durations'].update(decision=30,result=30);c['result_progression']='confirmed';c['timing_revision']='new-30s'
+        again=self.engine.start_common_followup('NEW01',True,now=5)
+        self.assertEqual(before,self.engine.records(self.engine.sessions()[0]['id']))
+        self.engine.presence(code,again['token'],resume=True,now=10)
+        v=self.engine.view(code,again['token'],now=10)
+        self.assertEqual((v['durations']['result'],v['deadline']),(30,38))
 
     def test_test_collection_is_synthetic_and_separate(self):
         self.engine.create_collection_study({'TESTDATA':True,'TESTDATA0':False},study_id=COLLECTION_TEST_STUDY,now=0)

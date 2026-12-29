@@ -32,7 +32,7 @@ class ExternalSurveyTests(unittest.TestCase):
             self.engine.tentative(self.code,self.token,v['game'],v['turn'],'main',1,2,now=start+2)
             self.engine.submit(self.code,self.token,v['game'],v['turn'],'main',1,5,now=start+5)
             self.engine.confirm_result(self.code,self.token,v['game'],v['turn'],'main',2,now=start+7)
-            end=self.engine.view(self.code,self.token,now=start+7)['deadline'];self.engine.tick(now=end)
+            end=start+7
         return end
     def test_prefilled_links_use_known_fields_and_never_allow_another_host(self):
         url=prefilled_link(forms(),'post_game','QA00',2,'SYNTHETIC-CODE')

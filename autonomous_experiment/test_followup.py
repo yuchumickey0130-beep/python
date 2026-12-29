@@ -30,7 +30,10 @@ class FollowupTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.path=Path(self.tmp.name)/'synthetic.sqlite3'
         self.engine=Experiment(self.path,profile_bundle=bundle(),support_rules=read_support_rules())
         self.invites=self.engine.create_followup_study(now=0)
-        with self.engine.study('support-20270115') as (_,c):c['external_surveys_enabled']=False
+        with self.engine.study('support-20270115') as (_,c):
+            c['external_surveys_enabled']=False
+            # Preserve coverage for already-saved 15-second, fixed-result sessions.
+            c['durations']['result']=15;c['result_progression']='deadline'
     def tearDown(self):self.tmp.cleanup()
     def start(self,index=0,now=0):
         invite=self.invites['invitations'][index]

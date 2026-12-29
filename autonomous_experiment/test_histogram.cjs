@@ -6,13 +6,16 @@ const context={};vm.createContext(context);vm.runInContext(source,context);
 for(const [low,high] of [[500,520],[500,580],[500.25,517.75],[500,5000]]){
   const bins=[{left:low,count:4},{left:low+5,count:4}];
   const svg=context.histogram({x_min:low,x_max:high,bins,bin_width:5});
+  const domain=svg.match(/data-x-min="([^"]+)" data-x-max="([^"]+)"/);
+  const displaySpan=Number(domain[2])-Number(domain[1]);
   const bars=[...svg.matchAll(/<rect x="([^"]+)" y="[^"]+" width="([^"]+)" height="[^"]+" fill="#058DC7"/g)];
   assert.equal(bars.length,2);
-  for(const bar of bars)assert(Math.abs(Number(bar[2])/593*(high-low)-5)<1e-9);
-  assert(Math.abs((Number(bars[1][1])-Number(bars[0][1]))/593*(high-low)-5)<1e-9);
+  for(const bar of bars)assert(Math.abs(Number(bar[2])/593*displaySpan-5)<1e-9);
+  assert(Math.abs((Number(bars[1][1])-Number(bars[0][1]))/593*displaySpan-5)<1e-9);
   assert(svg.includes('stroke="white"'));assert(svg.includes('階級幅：５ポイント'));
-  const labels=[...svg.matchAll(/y="446" text-anchor="middle" font-size="15">([^<]+)</g)].map(x=>Number(x[1]));
-  assert(labels.length>=2&&labels.length<=11);
+  const labels=[...svg.matchAll(/y="446" text-anchor="middle" font-size="15">([^<]+)</g)].map(x=>Number(x[1].replaceAll(',','')));
+  assert(labels.length>=2&&labels.length<=8);
+  for(const v of labels)assert(Number.isInteger(v)&&v%10===0);
   for(let i=1;i<labels.length;i++)assert(Math.abs((labels[i]-labels[i-1])/5-Math.round((labels[i]-labels[i-1])/5))<1e-9);
   assert(!svg.includes('NaN'));assert(!svg.includes('Infinity'));
 }

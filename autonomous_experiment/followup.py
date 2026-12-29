@@ -81,7 +81,7 @@ class FollowupMixin:
                         else:raise ValueError('学習時の罰金設定をプロフィールに登録してください。')
                     fine_by_person[profile['id']]=fine
                 config=dict(id=study_id,version='followup-normal-fine-20261228',main_turns=11,games=3,public_gaps=[1,2,3,4],
-                    durations=dict(decision=60,result=15,rest=120),due='2027-01-15',order_cursor=0,
+                    durations=dict(decision=60,result=30,rest=120),result_progression='confirmed',timing_revision='30s-results-confirm-20261229',due='2027-01-15',order_cursor=0,
                     lottery_policy='normal',fine_by_person=fine_by_person,external_surveys_enabled=True,
                     secret=secrets.token_hex(32),bundle=copy.deepcopy(self.profile_bundle),rules=copy.deepcopy(self.support_rules))
                 if len(config['bundle']['profiles'])<7:raise ValueError('相手候補のモデルが不足しています。')
@@ -133,7 +133,7 @@ class FollowupMixin:
             raise ValueError('テストには架空プロフィールを使用してください。')
         now=time.time() if now is None else now
         config=dict(id=study_id,kind='collection',version=('SYNTHETIC-' if test else '')+'collection-normal-20s-20261229',
-            main_turns=16,games=3,public_gaps=[2,3,4,5],durations=dict(decision=20,result=15,rest=120),
+            main_turns=16,games=3,public_gaps=[2,3,4,5],durations=dict(decision=30,result=30,rest=120),result_progression='confirmed',timing_revision='30s-results-confirm-20261229',
             due='2027-01-15',order_cursor=0,lottery_policy='normal',fine_by_person=dict(participants),
             participants=dict(participants),external_surveys_enabled=False,secret=secrets.token_hex(32),
             bundle=copy.deepcopy(self.profile_bundle),rules={})
@@ -196,6 +196,7 @@ class FollowupMixin:
         return dict(code=code,token=self.join(code,label),resumed=False)
 
     def start_followup(self,study_id,invite,label,consent,now=None,*,common_entry=False,entry_code=None,researcher_managed=False):
+        live_clock=now is None
         now=time.time() if now is None else now
         if not researcher_managed and consent is not True:raise ValueError('説明を確認し、参加と研究利用への同意を選んでください。')
         if not isinstance(label,str) or not isinstance(invite,str):raise ValueError('案内リンクと参加者IDを確認してください。')
@@ -234,12 +235,23 @@ class FollowupMixin:
             if existing:
                 row=db.execute('SELECT state FROM sessions WHERE id=?'+(' FOR UPDATE' if self.database_url else ''),(existing['session_id'],)).fetchone()
                 s=json.loads(row['state'])
+                if c.get('timing_revision') and s.get('timing_revision')!=c['timing_revision'] and s['phase'] not in ('finished','followup_games_finished','aborted','interrupted'):
+                    if s['phase'] in ('decision','result'):self.pause_followup_state(db,s,now,'timing_update')
+                    old=copy.deepcopy(s['durations'])
+                    if s['phase']=='paused':
+                        part='decision' if s['paused_phase']=='decision' else 'result'
+                        spent=max(0,old[part]-s['paused_remaining'])
+                        s['paused_remaining']=max(0,c['durations'][part]-spent)
+                    s.setdefault('timing_changes',[]).append(dict(at=now,game=s['game'],turn=s['turn'],previous=old,new=c['durations']))
+                    s.update(durations=copy.deepcopy(c['durations']),result_progression=c.get('result_progression','deadline'),timing_revision=c['timing_revision'],wall_clock_after_computation=live_clock)
+                    s['protocol_version']=('SYNTHETIC-' if s.get('is_test') else '')+('collection-30s-confirm-result-20261229' if collection else 'support-60s-30s-confirm-result-20261229')
                 if entry_code and s.get('entry_code')!=entry_code:
                     s['entry_code']=entry_code
                     self.event(db,s,'entry_code_used',dict(entry_code=entry_code),now)
                 if entry_code and collection and s.get('is_test') and s.get('decision_progression')!='single':
                     s.setdefault('control_changes',[]).append(dict(at=now,game=s['game'],turn=s['turn'],previous=s.get('decision_progression'),new='single'))
-                    s['decision_progression']='single';s['protocol_version']='SYNTHETIC-collection-single-20261229'
+                    s['decision_progression']='single'
+                    if not c.get('timing_revision'):s['protocol_version']='SYNTHETIC-collection-single-20261229'
                     if s.get('tentative_choices'):s['legacy_tentative_choices']=copy.deepcopy(s['tentative_choices']);s['tentative_choices']={}
                 p=next(p for p in s['players'] if not p['bot']);p['token_hash']=seed(token)
                 if s['phase'] in ('decision','result'):self.pause_followup_state(db,s,now,'new_device')
@@ -257,8 +269,9 @@ class FollowupMixin:
             s=dict(id=secrets.token_hex(16),code=secrets.token_hex(4).upper(),seed=secrets.token_hex(16),created=now,
                 mode='bot',rt_feedback=False,phase='collection_setup' if collection else 'setup_primary',stage='main',game=1,turn=1,deadline=None,
                 players=[self.new_player(i+2,bot=True) for i in range(7)],choices={},tentative_choices={},
-                durations=c['durations'],timing_profile='bot_collection20' if collection else 'bot_self_paced',decision_progression='single' if collection else 'confirmed',
-                protocol_version=('SYNTHETIC-' if c['version'].startswith('SYNTHETIC') else '')+'collection-single-20261229' if collection else c['version'],sound_notifications=False,games=3,main_turns=c['main_turns'],
+                durations=c['durations'],timing_profile='collection30-result30-20261229' if collection else 'bot_self_paced',decision_progression='single' if collection else 'confirmed',
+                result_progression=c.get('result_progression','deadline'),timing_revision=c.get('timing_revision'),wall_clock_after_computation=live_clock,
+                protocol_version=('SYNTHETIC-' if c['version'].startswith('SYNTHETIC') else '')+('collection-30s-confirm-result-20261229' if collection else 'support-60s-30s-confirm-result-20261229') if c.get('result_progression')=='confirmed' else c['version'],sound_notifications=False,games=3,main_turns=c['main_turns'],
                 public_gaps=c['public_gaps'],fine_enabled=fine,
                 settlement_rule='rank-weighted-fine-20261222' if fine else 'rank-reward-no-fine-20261228',interrupted_reason=None,
                 study_id=study_id,entry_code=entry_code,study_kind='collection' if collection else 'support',human_opponents='learned_bots',due=c['due'],condition_order=order,condition=order[0],
@@ -327,12 +340,12 @@ class FollowupMixin:
         s['last_seen']=now;s['timing_interrupted']=False
         self.event(db,s,'followup_game_started',dict(condition=s['condition'],opponents=[p['id'] for p in selected],fixed_bot=1),now)
 
-    def followup_bot_choice(self,db,s,p):
+    def followup_bot_choice(self,db,s,p,history=None):
         if p.get('always_invest'):return 1,1.
-        rows=[json.loads(r[0]) for r in db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=? ORDER BY turn',(s['id'],s['stage'],s['game'],p['id']))]
         profile=p['profile']
         if s['turn']<=3:prob=profile['early_probabilities'][s['turn']-1]
         else:
+            rows=history if history is not None else [json.loads(r[0]) for r in db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=? ORDER BY turn',(s['id'],s['stage'],s['game'],p['id']))]
             x,_=support.features(s,p,rows,self.distribution)
             prob=support.probability(profile['bot_prediction'],x)
         rng=random.Random(seed(f"{s['seed']}:{s['game']}:{s['turn']}:{p['id']}:choice"))

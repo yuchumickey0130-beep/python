@@ -38,6 +38,17 @@ class StreamlitBridgeTests(unittest.TestCase):
         self.assertEqual(self.request('/api/unknown')['status'],404)
         self.assertEqual(self.request('/api/join',{'code':'x','large':'x'*9000})['status'],400)
 
+    def test_mutation_returns_only_own_state_without_a_second_browser_request(self):
+        code=self.engine.create('bot',timing_profile='quick',now=0)
+        token=self.engine.join(code,'QA')
+        response=self.request('/api/ready',dict(code=code),token)
+        self.assertEqual(response['status'],200)
+        state=response['body']['state']
+        self.assertEqual(state['phase'],'decision')
+        for private in ['players','participant_profile','bot_pool','seed','token_hash']:
+            self.assertNotIn(private,state)
+        self.assertIn('server_duration_ms',response)
+
     def test_malformed_requests_return_errors(self):
         for message in [None,{},dict(id=10,path='/api/state'),dict(id='1',path='/api/state',token=[])]:
             self.assertEqual(dispatch_message(self.app,message)['status'],400)

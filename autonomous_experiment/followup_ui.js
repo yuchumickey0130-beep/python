@@ -40,7 +40,7 @@ window.followupUI=(()=>{
   }
   function condition(s){
     const single=s.decision_progression==='single';
-    return `<h3>ゲーム ${s.game}/3</h3><p>このゲームは${s.main_turns}ターンです。４人以下の投資では全員成功、５人以上では４人が成功します。</p><p>各ゲームは500ポイントから始まります。投資額はその時点の資産の10％です。500ポイントなら、非投資で550、投資成功で580、失敗では500になります。</p><p>判断は最大${esc(s.durations?.decision??60)}秒です。${single?'「投資する」「投資しない」を押すと、その選択を確定してすぐ結果へ進みます。仮選択や追加の確定操作はありません。未選択のまま締切になると自動非投資になります。':'まず仮選択して支援を確認し、「この内容で確定する」を押すとすぐ結果へ進みます。締切時は最後の仮選択を採用し、未選択なら非投資になります。'}結果は${esc(s.durations?.result??15)}秒表示します。</p><details><summary>今回の成功抽選</summary><table><tr><th>投資人数（あなたを含む）</th><th>あなたの成功確率</th></tr>${s.condition_table.map(r=>`<tr><td>${r.n}人</td><td>約${(r.human*100).toFixed(1)}％</td></tr>`).join('')}</table><p class="caption">投資した場合の確率です。今回の人数は結果が出るまで分かりません。</p></details><p>${s.fine_enabled===false?'今回は罰金なしです。１〜３位の報酬想定は3,000円・1,500円・1,000円、４〜８位は０円です。':'今回は罰金ありです。１〜３位の報酬想定は3,000円・1,500円・1,000円、４位は０円、５〜８位の罰金想定は投資回数×最終順位×10円です。'}実際のお金の支払いや徴収はありません。</p>`;
+    return `<h3>ゲーム ${s.game}/3</h3><p>このゲームは${s.main_turns}ターンです。４人以下の投資では全員成功、５人以上では４人が成功します。</p><p>各ゲームは500ポイントから始まります。投資額はその時点の資産の10％です。500ポイントなら、非投資で550、投資成功で580、失敗では500になります。</p><p>判断は最大${esc(s.durations?.decision??60)}秒です。${single?'「投資する」「投資しない」を押すと、その選択を確定してすぐ結果へ進みます。仮選択や追加の確定操作はありません。未選択のまま締切になると自動非投資になります。':'まず仮選択して支援を確認し、「この内容で確定する」を押すとすぐ結果へ進みます。締切時は最後の仮選択を採用し、未選択なら非投資になります。'}結果は${esc(s.durations?.result??15)}秒表示します。${s.result_progression==='confirmed'?'結果を確認して「はい」を押すと、待たずに次へ進みます。':''}</p><details><summary>今回の成功抽選</summary><table><tr><th>投資人数（あなたを含む）</th><th>あなたの成功確率</th></tr>${s.condition_table.map(r=>`<tr><td>${r.n}人</td><td>約${(r.human*100).toFixed(1)}％</td></tr>`).join('')}</table><p class="caption">投資した場合の確率です。今回の人数は結果が出るまで分かりません。</p></details><p>${s.fine_enabled===false?'今回は罰金なしです。１〜３位の報酬想定は3,000円・1,500円・1,000円、４〜８位は０円です。':'今回は罰金ありです。１〜３位の報酬想定は3,000円・1,500円・1,000円、４位は０円、５〜８位の罰金想定は投資回数×最終順位×10円です。'}実際のお金の支払いや徴収はありません。</p>`;
   }
   function render(s){
     if(s.phase==='break'&&s.external_surveys?.enabled){
@@ -48,7 +48,7 @@ window.followupUI=(()=>{
         `<h3>休憩と次のゲームの準備</h3><p>最低${esc(s.durations.rest)}秒の休憩と、準備確認の後に次へ進みます。</p>`+(s.ready?'<p class="success">準備完了を受け付けました。</p>':'<p><label><input type="checkbox" id="understood">準備ができました</label></p><button id="ready" class="primary" disabled>準備できました</button>'):'');
     }
     if(s.phase==='paused')return '<h3>途中の状態を保存しています</h3><p>ここから続けることも、閉じて別の日に再開することもできます。案内リンクと参加者IDはそのまま使えます。</p><button id="resume-followup" class="primary">続きから再開する</button>';
-    if(s.phase==='collection_setup')return '<h3>支援なしのデータ収集</h3><p>あなた１人とBot７体で、16ターンのゲームを３回行います。判断への助言は表示しません。各ゲームで相手を抽選し直します。判断は最大20秒、結果表示は15秒、ゲーム間は最低２分休憩します。途中で閉じても同じIDで続きから再開できます。</p><p>資産分布が公開される間隔は２〜５ターンです。公開時に表示される匿名のヒストグラムと自分の資産を参考にできます。他の人の個別の資産は表示しません。</p>'+condition(s)+'<form id="collection-start"><p><label><input type="checkbox" id="collection-understood">ルールと今回の罰金条件を確認しました</label></p><button id="collection-begin" class="primary" disabled>このゲームを始める</button></form>';
+    if(s.phase==='collection_setup')return '<h3>支援なしのデータ収集</h3><p>あなた１人とBot７体で、16ターンのゲームを３回行います。判断への助言は表示しません。各ゲームで相手を抽選し直します。判断は最大30秒、結果表示は最大30秒、ゲーム間は最低２分休憩します。途中で閉じても同じIDで続きから再開できます。</p><p>資産分布が公開される間隔は２〜５ターンです。公開時に表示される匿名のヒストグラムと自分の資産を参考にできます。他の人の個別の資産は表示しません。</p>'+condition(s)+'<form id="collection-start"><p><label><input type="checkbox" id="collection-understood">ルールと今回の罰金条件を確認しました</label></p><button id="collection-begin" class="primary" disabled>このゲームを始める</button></form>';
     if(s.phase==='setup_primary'||s.phase==='game_setup'){
       const first=s.phase==='setup_primary';return condition(s)+`<hr><h3>${first?'最初に、ご自身の目標と主基準を選んでください':'今回の目標・基準を確認してください'}</h3><p>目標と、選ぶときに重視したい基準は別に設定できます。基準を固定しないこともできます。</p><form id="followup-setup">${settings('setup',s.pending_support_settings||s.support_settings,!first,s.fine_enabled!==false)}<button class="primary" type="submit">${first?'次へ：過去の傾向を確認する':'この設定でゲームを始める'}</button></form>`;
     }
@@ -82,7 +82,7 @@ window.followupUI=(()=>{
     return `<details id="criteria-editor"><summary>次の判断からの目標・基準を見直す</summary><p>今回表示中の支援には反映せず、次の判断から使います。</p>${s.pending_support_settings?'<p class="success">次の判断からの変更を保存済みです。</p>':''}<form id="criteria-form">${settings('edit',s.pending_support_settings||s.support_settings,true,s.fine_enabled!==false)}<button type="submit">変更を保存する</button></form></details>`;
   }
   function bind(s){
-    const post=async(path,data)=>{await api(path,{code:auth.code,...data},auth.token);key='';await poll();};
+    const post=async(path,data)=>{const x=await api(path,{code:auth.code,...data},auth.token);key='';if(x.state)acceptState(x.state);else await poll();};
     if($('resume-followup'))$('resume-followup').onclick=()=>act(()=>post('/api/followup/presence',{resume:true}));
     if($('collection-start')){
       $('collection-understood').onchange=()=>{$('collection-begin').disabled=!$('collection-understood').checked;};
@@ -113,7 +113,7 @@ window.followupUI=(()=>{
     $('join-form').onsubmit=e=>{e.preventDefault();act(async()=>{
       const path=launch.code_entry?'/api/protocol/start':launch.common?'/api/followup/common/start':'/api/followup/start';
       const result=await api(path,{...(launch.code_entry?{entry_code:$('code').value.trim().toUpperCase()}:launch.common?{}:{study:launch.study,invite:launch.invite}),participant_label:$('participant-id').value.trim()});
-      auth={code:result.code,token:result.token,study_id:result.study_id,entry_code:launch.code_entry?$('code').value.trim().toUpperCase():null};savedAuth=auth;localStorage.setItem(authStorageKey,JSON.stringify(auth));key='';phaseKey='';await poll();
+      auth={code:result.code,token:result.token,study_id:result.study_id,entry_code:launch.code_entry?$('code').value.trim().toUpperCase():null};savedAuth=auth;localStorage.setItem(authStorageKey,JSON.stringify(auth));key='';phaseKey='';if(result.state)acceptState(result.state);else await poll();
     })};
   }
   async function heartbeat(){

@@ -54,9 +54,9 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert(last.includes('最終比較アンケート'));assert(!last.includes('この画面は閉じて構いません'));
  const finalDone=mount({...completed,external_surveys:{enabled:true,post_game_confirmed:true,final_confirmed:true}});
  assert(finalDone.includes('この画面は閉じて構いません'));
- const collection={...state,phase:'collection_setup',study_kind:'collection',decision_progression:'single',main_turns:16,fine_enabled:false,durations:{decision:20,result:15,rest:120}};
+ const collection={...state,phase:'collection_setup',study_kind:'collection',decision_progression:'single',main_turns:16,fine_enabled:false,durations:{decision:30,result:30,rest:120}};
  const baseline=mount(collection);
- assert(baseline.includes('支援なしのデータ収集'));assert(baseline.includes('最大20秒'));
+ assert(baseline.includes('支援なしのデータ収集'));assert(baseline.includes('最大30秒'));
  assert(!baseline.includes('支援を確認'));assert(!baseline.includes('id="followup-setup"'));
  assert(!baseline.includes('id="setup-goal"'));assert.equal(ui.panel({...collection,phase:'decision'}),'');
  assert.equal(elements.get('collection-begin').disabled,true);

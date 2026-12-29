@@ -41,14 +41,20 @@ class Postgres:
     def __init__(self,url):
         self.pool=connection_pool(url)
         self.db=self.pool.getconn()
-    def execute(self,sql,params=()):
+    @staticmethod
+    def translate(sql):
         if sql.strip().upper()=='BEGIN IMMEDIATE':sql='BEGIN'
         # Qualify our fixed table names; do not rely on session settings in a pooler.
         sql=re.sub(r'\b(FROM|JOIN|INTO|UPDATE)\s+('+_tables+r')\b',
                    r'\1 investment_private.\2',sql,flags=re.IGNORECASE)
         # These are internal SQL statements; all data remain bound parameters.
         sql=sql.replace('?', '%s')
-        return Cursor(self.db.execute(sql,params))
+        return sql
+    def execute(self,sql,params=()):
+        return Cursor(self.db.execute(self.translate(sql),params))
+    def executemany(self,sql,params):
+        with self.db.cursor() as cursor:
+            cursor.executemany(self.translate(sql),params)
     def executescript(self,sql):
         for statement in sql.split(';'):
             if statement.strip():self.execute(statement)

@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const html=fs.readFileSync(__dirname+'/index.html','utf8');
 const script=html.split('<script>')[1].split('</script>')[0];
-const elements=new Map(),requests=[];let dynamic=[],clock=0;
+const elements=new Map(),requests=[];let dynamic=[],clock=0,bundled=false;
 function element(id){return {id,value:'',checked:false,hidden:false,disabled:false,textContent:'',classList:{toggle(){}},get innerHTML(){return this.html||''},set innerHTML(v){this.html=v;if(id==='body'){
  for(const key of dynamic)elements.delete(key);dynamic=[];
  for(const m of v.matchAll(/id="([^"]+)"/g)){elements.set(m[1],element(m[1]));dynamic.push(m[1]);}
@@ -21,7 +21,7 @@ const context={console,window:{},localStorage:storage(),sessionStorage:storage()
  if(path==='/api/tentative')current={...current,tentative_choice:data.choice};
  if(path==='/api/choice')current={...current,phase:'result',deadline:23,result:{executed_choice:data.choice,choice_source:'participant',
  result:data.choice?'Success':'Not Invest',wealth_before:500,wealth_after:data.choice?580:550,num_invested:4,num_success:4,num_failed:0,num_not_invested:4,result_review_time:null}};
- return {status:200,headers:{get:()=> 'application/json'},json:async()=>path.startsWith('/api/state')?current:{ok:true}};}};
+ return {status:200,headers:{get:()=> 'application/json'},json:async()=>path.startsWith('/api/state')?current:bundled&&path==='/api/choice'?{ok:true,state:current}:{ok:true}};}};
 vm.createContext(context);vm.runInContext(script,context);
 (async()=>{
  elements.get('mode').value='bot';elements.get('mode').onchange();
@@ -44,9 +44,11 @@ vm.createContext(context);vm.runInContext(script,context);
  context.input=current;vm.runInContext('state=input;shownAt=0;render(state)',context);
  assert(!elements.has('final-choice'));assert(!elements.get('body').innerHTML.includes('仮選択'));
  const beforeTentative=requests.filter(r=>r.path==='/api/tentative').length;
+ const beforePolls=requests.filter(r=>r.path.startsWith('/api/state')).length;bundled=true;
  clock=3000;await vm.runInContext('submit(1)',context);
  assert.equal(requests.filter(r=>r.path==='/api/tentative').length,beforeTentative);
  assert.equal(requests.filter(r=>r.path==='/api/choice').length,2);
  assert.equal(current.phase,'result');
+ assert.equal(requests.filter(r=>r.path.startsWith('/api/state')).length,beforePolls,'returned state eliminates the extra browser round trip');
  console.log('Support confirmation and single-click collection both advance through their own endpoints.');
 })().catch(e=>{console.error(e);process.exitCode=1});
