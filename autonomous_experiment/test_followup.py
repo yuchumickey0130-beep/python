@@ -33,7 +33,7 @@ class FollowupTests(unittest.TestCase):
         with self.engine.study('support-20270115') as (_,c):
             c['external_surveys_enabled']=False
             # Preserve coverage for already-saved 15-second, fixed-result sessions.
-            c['durations']['result']=15;c['result_progression']='deadline'
+            c['durations'].update(result=15,rest=120);c['result_progression']='deadline';c['manual_game_summary']=False;c.pop('game_flow_revision',None)
     def tearDown(self):self.tmp.cleanup()
     def start(self,index=0,now=0):
         invite=self.invites['invitations'][index]

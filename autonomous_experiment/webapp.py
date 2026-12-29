@@ -170,6 +170,8 @@ class ExperimentApp:
                                                data['stage'], data['choice'], data['rt'])}
         elif path == '/api/confirm':
             engine.confirm_result(data['code'], token, data['game'], data['turn'], data['stage'], data['ct'])
+        elif path == '/api/game-summary/next':
+            engine.leave_game_summary(data['code'], token, data['game'])
         else:
             return 404, {'error': '見つかりません。'}
         return 200, {'ok': True}

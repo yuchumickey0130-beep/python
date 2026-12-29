@@ -28,7 +28,7 @@ def dispatch_message(app,message):
         body=b''.join(app(env,lambda status,headers:result.append((int(status[:3]),dict(headers)))))
         status,headers=result[0];kind=headers['Content-Type']
         value=json.loads(body) if kind.startswith('application/json') else body.decode('utf-8-sig')
-        state_paths={'/api/ready','/api/choice','/api/tentative','/api/confirm','/api/followup/setup','/api/followup/settings','/api/followup/presence','/api/followup/survey-confirm','/api/protocol/start','/api/followup/start','/api/followup/common/start'}
+        state_paths={'/api/game-summary/next','/api/ready','/api/choice','/api/tentative','/api/confirm','/api/followup/setup','/api/followup/settings','/api/followup/presence','/api/followup/survey-confirm','/api/protocol/start','/api/followup/start','/api/followup/common/start'}
         include_state=parsed.path in state_paths and (parsed.path!='/api/followup/presence' or (data or {}).get('pause') or (data or {}).get('resume'))
         if status<400 and isinstance(value,dict) and include_state:
             credentials=value if value.get('token') and value.get('code') else dict(code=(data or {}).get('code'),token=token)

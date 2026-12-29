@@ -55,6 +55,16 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  const finalDone=mount({...completed,external_surveys:{enabled:true,post_game_confirmed:true,final_confirmed:true}});
  assert(finalDone.includes('この画面は閉じて構いません'));
  const collection={...state,phase:'collection_setup',study_kind:'collection',decision_progression:'single',main_turns:16,fine_enabled:false,durations:{decision:30,result:30,rest:120}};
+ const summary=mount({...collection,phase:'game_summary',manual_game_summary:true});
+ assert(summary.includes('id="summary-next"'));assert(!summary.includes('確認時間'));
+ await elements.get('summary-next').onclick();
+ assert(requests.some(r=>r.path==='/api/game-summary/next'&&r.data.game===1));
+ const selfPaced=mount({...collection,phase:'break',manual_game_summary:true});
+ assert(selfPaced.includes('ゲーム2を始める'));assert(!selfPaced.includes('最低'));assert(!selfPaced.includes('最終結果'));
+ await elements.get('ready').onclick();
+ const migrated=mount({...collection,game:2,manual_game_summary:true});
+ assert(migrated.includes('ゲーム2を始める'));assert(!migrated.includes('ルール'));assert(!migrated.includes('checkbox'));
+ await elements.get('continue-game').onclick();
  const baseline=mount(collection);
  assert(baseline.includes('支援なしのデータ収集'));assert(baseline.includes('最大30秒'));
  assert(!baseline.includes('支援を確認'));assert(!baseline.includes('id="followup-setup"'));

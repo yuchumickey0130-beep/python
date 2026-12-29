@@ -18,6 +18,7 @@ COMMON_STUDY='support-20270115'
 COMMON_TEST_STUDY='qa-common-entry-20261228'
 COLLECTION_STUDY='collection-20270115'
 COLLECTION_TEST_STUDY='qa-collection-20261229'
+GAME_FLOW_REVISION='normal-final-result-self-paced-20261229'
 CONDITION_NAMES={'bot_advantage':'Bot有利','normal':'通常','human_advantage':'人有利'}
 TRAIT_TEXT={
  'H':('それまでの投資割合が高い場面ほど、投資を選びやすい反応','それまでの投資割合が高い場面ほど、投資を控えやすい反応'),
@@ -81,7 +82,7 @@ class FollowupMixin:
                         else:raise ValueError('学習時の罰金設定をプロフィールに登録してください。')
                     fine_by_person[profile['id']]=fine
                 config=dict(id=study_id,version='followup-normal-fine-20261228',main_turns=11,games=3,public_gaps=[1,2,3,4],
-                    durations=dict(decision=60,result=30,rest=120),result_progression='confirmed',timing_revision='30s-results-confirm-20261229',due='2027-01-15',order_cursor=0,
+                    durations=dict(decision=60,result=30,rest=0),manual_game_summary=True,game_flow_revision=GAME_FLOW_REVISION,result_progression='confirmed',timing_revision='30s-results-confirm-20261229',due='2027-01-15',order_cursor=0,
                     lottery_policy='normal',fine_by_person=fine_by_person,external_surveys_enabled=True,
                     secret=secrets.token_hex(32),bundle=copy.deepcopy(self.profile_bundle),rules=copy.deepcopy(self.support_rules))
                 if len(config['bundle']['profiles'])<7:raise ValueError('相手候補のモデルが不足しています。')
@@ -133,7 +134,7 @@ class FollowupMixin:
             raise ValueError('テストには架空プロフィールを使用してください。')
         now=time.time() if now is None else now
         config=dict(id=study_id,kind='collection',version=('SYNTHETIC-' if test else '')+'collection-normal-20s-20261229',
-            main_turns=16,games=3,public_gaps=[2,3,4,5],durations=dict(decision=30,result=30,rest=120),result_progression='confirmed',timing_revision='30s-results-confirm-20261229',
+            main_turns=16,games=3,public_gaps=[2,3,4,5],durations=dict(decision=30,result=30,rest=0),manual_game_summary=True,game_flow_revision=GAME_FLOW_REVISION,result_progression='confirmed',timing_revision='30s-results-confirm-20261229',
             due='2027-01-15',order_cursor=0,lottery_policy='normal',fine_by_person=dict(participants),
             participants=dict(participants),external_surveys_enabled=False,secret=secrets.token_hex(32),
             bundle=copy.deepcopy(self.profile_bundle),rules={})
@@ -235,6 +236,13 @@ class FollowupMixin:
             if existing:
                 row=db.execute('SELECT state FROM sessions WHERE id=?'+(' FOR UPDATE' if self.database_url else ''),(existing['session_id'],)).fetchone()
                 s=json.loads(row['state'])
+                if c.get('game_flow_revision') and s.get('game_flow_revision')!=c['game_flow_revision'] and s['phase'] not in ('finished','followup_games_finished','aborted','interrupted'):
+                    s.setdefault('game_boundary_changes',[]).append(dict(at=now,game=s['game'],turn=s['turn'],previous=s.get('game_flow_revision'),new=c['game_flow_revision']))
+                    s.update(manual_game_summary=True,game_flow_revision=c['game_flow_revision'])
+                    s['durations']['rest']=0
+                    if s['phase']=='break':
+                        s['deadline']=None
+                        for player in s['players']:player['ready']=player['bot']
                 if c.get('timing_revision') and s.get('timing_revision')!=c['timing_revision'] and s['phase'] not in ('finished','followup_games_finished','aborted','interrupted'):
                     if s['phase'] in ('decision','result'):self.pause_followup_state(db,s,now,'timing_update')
                     old=copy.deepcopy(s['durations'])
@@ -271,6 +279,7 @@ class FollowupMixin:
                 players=[self.new_player(i+2,bot=True) for i in range(7)],choices={},tentative_choices={},
                 durations=c['durations'],timing_profile='collection30-result30-20261229' if collection else 'bot_self_paced',decision_progression='single' if collection else 'confirmed',
                 result_progression=c.get('result_progression','deadline'),timing_revision=c.get('timing_revision'),wall_clock_after_computation=live_clock,
+                manual_game_summary=c.get('manual_game_summary',False),game_flow_revision=c.get('game_flow_revision'),
                 protocol_version=('SYNTHETIC-' if c['version'].startswith('SYNTHETIC') else '')+('collection-30s-confirm-result-20261229' if collection else 'support-60s-30s-confirm-result-20261229') if c.get('result_progression')=='confirmed' else c['version'],sound_notifications=False,games=3,main_turns=c['main_turns'],
                 public_gaps=c['public_gaps'],fine_enabled=fine,
                 settlement_rule='rank-weighted-fine-20261222' if fine else 'rank-reward-no-fine-20261228',interrupted_reason=None,
@@ -414,30 +423,45 @@ class FollowupMixin:
                 self.event(db,s,'external_survey_confirmation',dict(kind=kind,game=s['game'],status=status),now)
             if kind=='final':s['questionnaire_status']='external_self_reported' if status=='self_reported' else 'test_bypass'
 
+    def finish_followup_game(self,db,s,now):
+        if s.get('external_surveys_enabled'):
+            human=next(p for p in s['players'] if not p['bot'])
+            records=[json.loads(r[0]) for r in db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=? ORDER BY turn',
+                (s['id'],'main',s['game'],human['id']))]
+            s.setdefault('support_review',[]).append(dict(game=s['game'],turns=[dict(turn=r['period'],messages=r.get('support_messages',[])) for r in records if r.get('support_messages')]))
+        s.update(phase='followup_games_finished' if s['game']==s['games'] else 'break',
+                 deadline=None if s.get('manual_game_summary') or s['game']==s['games'] else now+s['durations']['rest'],game_ended_at=now)
+        for p in s['players']:p['ready']=p['bot']
+        if s['game']==s['games']:
+            s['games_completed_at']=now;s['questionnaire_status']='external_pending' if s.get('external_surveys_enabled') else 'not_configured'
+
+    def leave_game_summary(self,code,token,game,now=None):
+        now=time.time() if now is None else now
+        with self.transaction(code) as (db,s):
+            self.player(s,token)
+            if type(game) is not int or game!=s['game']:raise ValueError('現在のゲームを確認してください。')
+            if s['phase'] in ('break','followup_games_finished') and s.get('manual_game_summary'):return
+            if not s.get('study_id') or not s.get('manual_game_summary') or s['phase']!='game_summary':raise ValueError('最終結果の画面を確認してください。')
+            self.event(db,s,'game_summary_next',dict(game=game),now)
+            self.finish_followup_game(db,s,now)
+
     def advance_followup(self,db,s,now):
         phase=s['phase']
         if phase in ('decision','result') and now-s.get('last_seen',now)>15:
             self.pause_followup_state(db,s,now,'connection_inactive');return True
         if phase=='result' and now>=s['deadline'] and s['turn']==s['main_turns']:
-            if s.get('external_surveys_enabled'):
-                human=next(p for p in s['players'] if not p['bot'])
-                records=[json.loads(r[0]) for r in db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=? ORDER BY turn',
-                    (s['id'],'main',s['game'],human['id']))]
-                s.setdefault('support_review',[]).append(dict(game=s['game'],turns=[dict(turn=r['period'],messages=r.get('support_messages',[])) for r in records if r.get('support_messages')]))
-            s.update(phase='followup_games_finished' if s['game']==s['games'] else 'break',
-                     deadline=None if s['game']==s['games'] else now+s['durations']['rest'],game_ended_at=now)
-            for p in s['players']:p['ready']=p['bot']
-            if s['game']==s['games']:
-                s['games_completed_at']=now;s['questionnaire_status']='external_pending' if s.get('external_surveys_enabled') else 'not_configured'
+            if s.get('manual_game_summary'):s.update(phase='game_summary',deadline=None)
+            else:self.finish_followup_game(db,s,now)
             return True
         if phase=='break':
             survey_ok=not s.get('external_surveys_enabled') or s.get('survey_acknowledgements',{}).get(f"game:{s['game']}")
-            if now>=s['deadline'] and survey_ok and all(p['ready'] for p in s['players']):
+            if (s['deadline'] is None or now>=s['deadline']) and survey_ok and all(p['ready'] for p in s['players']):
                 s.update(game=s['game']+1,phase='collection_setup' if s.get('study_kind')=='collection' else 'game_setup',deadline=None)
                 s['condition']=s['condition_order'][s['game']-1]
                 if s.get('pending_support_settings'):s['support_settings']=s.pop('pending_support_settings')
+                if s.get('manual_game_summary'):self.start_game(db,s,now)
             return True
-        return phase in ('setup_primary','setup_profile','game_setup','collection_setup','followup_games_finished','paused')
+        return phase in ('setup_primary','setup_profile','game_setup','collection_setup','game_summary','followup_games_finished','paused')
 
     def followup_public_state(self,s,p,now=None):
         if not s.get('study_id'):return {}
@@ -449,7 +473,7 @@ class FollowupMixin:
                 candidates.append(dict(factor=c['factor'],text='過去のモデルでは、'+pair[0 if c['direction']>0 else 1]+'が候補として見られました。'))
         return dict(study_id=s['study_id'],entry_code=s.get('entry_code'),study_kind=s.get('study_kind','support'),is_test=s.get('is_test',False),fine_enabled=s.get('fine_enabled',True),
             external_surveys=self.external_survey_state(s,p),support_review=s.get('support_review',[]) if s['phase']=='followup_games_finished' else [],
-            due=s['due'],main_turns=s['main_turns'],condition=s['condition'],
+            due=s['due'],main_turns=s['main_turns'],condition=s['condition'],manual_game_summary=s.get('manual_game_summary',False),game_flow_revision=s.get('game_flow_revision'),
             condition_name=CONDITION_NAMES[s['condition']],condition_table=[dict(n=n,human=win_probability(s['condition'],n)) for n in range(5,9)],
             support_settings=s['support_settings'],pending_support_settings=s.get('pending_support_settings'),
             end_support_messages=p.get('end_support_messages',[]),

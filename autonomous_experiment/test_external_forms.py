@@ -33,6 +33,8 @@ class ExternalSurveyTests(unittest.TestCase):
             self.engine.submit(self.code,self.token,v['game'],v['turn'],'main',1,5,now=start+5)
             self.engine.confirm_result(self.code,self.token,v['game'],v['turn'],'main',2,now=start+7)
             end=start+7
+        self.assertEqual(self.engine.view(self.code,self.token,now=end)['phase'],'game_summary')
+        self.engine.leave_game_summary(self.code,self.token,v['game'],now=end)
         return end
     def test_prefilled_links_use_known_fields_and_never_allow_another_host(self):
         url=prefilled_link(forms(),'post_game','QA00',2,'SYNTHETIC-CODE')
@@ -63,7 +65,7 @@ class ExternalSurveyTests(unittest.TestCase):
         self.assertEqual(reopened.view(self.code,self.token,now=end+1000)['phase'],'break')
         reopened.acknowledge_external_survey(self.code,self.token,'post_game',now=end+1001)
         reopened.ready(self.code,self.token,now=end+1002)
-        self.assertEqual(reopened.view(self.code,self.token)['phase'],'game_setup')
+        self.assertEqual(reopened.view(self.code,self.token)['phase'],'decision')
         with reopened.transaction(self.code) as (_,s):self.assertEqual(s['survey_acknowledgements']['game:1']['status'],'self_reported')
     def test_three_game_forms_and_final_confirmation_are_separate(self):
         self.engine.external_forms=forms();self.enter()
@@ -71,7 +73,7 @@ class ExternalSurveyTests(unittest.TestCase):
             end=self.finish_game()
             self.engine.acknowledge_external_survey(self.code,self.token,'post_game',now=end+1)
             if game<3:
-                self.engine.ready(self.code,self.token,now=end+120);self.enter(now=end+121)
+                self.engine.ready(self.code,self.token,now=end+120)
         v=self.engine.view(self.code,self.token)
         self.assertEqual(v['questionnaire_status'],'external_pending')
         self.assertTrue(v['external_surveys']['post_game_confirmed']);self.assertFalse(v['external_surveys']['final_confirmed'])
