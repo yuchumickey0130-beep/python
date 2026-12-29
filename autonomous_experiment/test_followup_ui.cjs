@@ -15,6 +15,7 @@ function mount(state){
  const html=ui.render(state);
  for(const match of html.matchAll(/<(input|select|div|form|button)[^>]*\bid="([^"]+)"[^>]*>/g)){
   const el=element(match[2]);
+  el.disabled=/\sdisabled(?:\s|>)/.test(match[0]);
   if(match[1]==='input')el.value=match[0].match(/value="([^"]*)"/)?.[1]||'';
   if(match[1]==='select'){
    const contents=html.slice(match.index+match[0].length).split('</select>')[0];
@@ -53,5 +54,15 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert(last.includes('最終比較アンケート'));assert(!last.includes('この画面は閉じて構いません'));
  const finalDone=mount({...completed,external_surveys:{enabled:true,post_game_confirmed:true,final_confirmed:true}});
  assert(finalDone.includes('この画面は閉じて構いません'));
+ const collection={...state,phase:'collection_setup',study_kind:'collection',main_turns:16,fine_enabled:false,durations:{decision:20,result:15,rest:120}};
+ const baseline=mount(collection);
+ assert(baseline.includes('支援なしのデータ収集'));assert(baseline.includes('最大20秒'));
+ assert(!baseline.includes('支援を確認'));assert(!baseline.includes('id="followup-setup"'));
+ assert(!baseline.includes('id="setup-goal"'));assert.equal(ui.panel({...collection,phase:'decision'}),'');
+ assert.equal(elements.get('collection-begin').disabled,true);
+ elements.get('collection-understood').checked=true;elements.get('collection-understood').onchange();
+ assert.equal(elements.get('collection-begin').disabled,false);
+ await elements.get('collection-start').onsubmit({preventDefault(){}});
+ assert(requests.some(r=>r.path==='/api/followup/setup'&&r.data.step==='collection'));
  console.log('Study UI: settings submit correctly, zero budget is valid, and three games finish without a questionnaire.');
 })().catch(e=>{console.error(e);process.exitCode=1});

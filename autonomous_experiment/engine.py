@@ -273,7 +273,7 @@ class Experiment(FollowupMixin):
                 messages,direction=self.support_for_choice(db,s,p,choice,entries[p['id']]['first_rt'])
                 entries[p['id']].update(messages=messages,rt_direction=direction)
                 s['offered_groups']=sorted(set(s.get('offered_groups',[]))|{m['group'] for m in messages})
-                self.event(db,s,'support_offered',{'turn':turn,'ids':[m['id'] for m in messages]},now)
+                if s.get('study_kind')!='collection':self.event(db,s,'support_offered',{'turn':turn,'ids':[m['id'] for m in messages]},now)
             self.event(db,s,'tentative_selected',{'player_id':p['id'],'choice':choice},now)
         return True
 
@@ -361,6 +361,7 @@ class Experiment(FollowupMixin):
                 initial_choice=c.get('initial_choice'),final_choice_time=c.get('final_choice_time'),
                 finalization_source=c.get('finalization_source','deadline' if c['source']=='timeout' else 'submitted'),
                 condition=s.get('condition','normal'),study_id=s.get('study_id'),main_turns=s.get('main_turns',16),
+                study_kind=s.get('study_kind','support' if s.get('study_id') else None),human_opponents=s.get('human_opponents'),
                 fine_enabled=s.get('fine_enabled'),is_test=s.get('is_test',False),
                 profile_version=s.get('profile_version'),support_rules_version=s.get('rules',{}).get('version'),
                 prediction_model=s.get('participant_profile',{}).get('prediction',{}).get('model') if not p['bot'] else None,
@@ -369,7 +370,7 @@ class Experiment(FollowupMixin):
                 decision_timing_interrupted=s.get('timing_interrupted',False),result_timing_interrupted=False,
                 support_rt_direction=s.get('tentative_choices',{}).get(p['id'],{}).get('rt_direction'),
                 support_messages=s.get('tentative_choices',{}).get(p['id'],{}).get('messages',[]),
-                support_settings=s.get('support_settings') if not p['bot'] else None,
+                support_settings=s.get('support_settings') if not p['bot'] and s.get('study_kind')!='collection' else None,
                 bot_source_person=(p.get('profile') or {}).get('id') if p['bot'] else None,
                 bot_fixed_investment=p.get('always_invest',False),bot_model_probability=c.get('model_probability'),
                 settlement_rule=s.get('settlement_rule'),
@@ -609,6 +610,7 @@ class Experiment(FollowupMixin):
                                      if not p['bot'] and not p['ready']],
                                  'settlement_rule':s.get('settlement_rule')})
                 result[-1].update(study_id=s.get('study_id'),main_turns=s.get('main_turns',16),
+                                  study_kind=s.get('study_kind','support' if s.get('study_id') else None),
                                   fine_enabled=s.get('fine_enabled'),is_test=s.get('is_test',False),
                                   external_surveys_enabled=s.get('external_surveys_enabled',False),
                                   survey_post_confirmed=bool(s.get('survey_acknowledgements',{}).get(f"game:{s['game']}")),

@@ -16,6 +16,8 @@ from external_forms import prefilled_link
 CONDITIONS=('bot_advantage','normal','human_advantage')
 COMMON_STUDY='support-20270115'
 COMMON_TEST_STUDY='qa-common-entry-20261228'
+COLLECTION_STUDY='collection-20270115'
+COLLECTION_TEST_STUDY='qa-collection-20261229'
 CONDITION_NAMES={'bot_advantage':'Bot有利','normal':'通常','human_advantage':'人有利'}
 TRAIT_TEXT={
  'H':('それまでの投資割合が高い場面ほど、投資を選びやすい反応','それまでの投資割合が高い場面ほど、投資を控えやすい反応'),
@@ -112,10 +114,48 @@ class FollowupMixin:
         except ValueError:return dict(enabled=False)
         return dict(meta,enabled=True)
 
+    def create_collection_study(self,participants,study_id=COLLECTION_STUDY,now=None):
+        """Freeze researcher-assigned IDs and opponents; no human model exists yet."""
+        if not self.profile_bundle or len(self.profile_bundle['profiles'])<6:
+            raise ValueError('対戦相手のモデルが不足しています。')
+        if not isinstance(participants,dict) or not participants:
+            raise ValueError('参加者IDと罰金条件を登録してください。')
+        import re
+        aliases=self.profile_bundle['aliases']
+        for label,fine in participants.items():
+            if (not isinstance(label,str) or not re.fullmatch(r'[A-Z0-9_-]{4,32}',label)
+                or label in aliases or label in ('TEST','TEST0') or type(fine) is not bool):
+                raise ValueError('新規参加者IDと罰金条件を確認してください。')
+        if study_id not in (COLLECTION_STUDY,COLLECTION_TEST_STUDY):
+            raise ValueError('データ収集の設定を確認してください。')
+        test=study_id==COLLECTION_TEST_STUDY
+        if test and not self.profile_bundle['version'].upper().startswith('SYNTHETIC'):
+            raise ValueError('テストには架空プロフィールを使用してください。')
+        now=time.time() if now is None else now
+        config=dict(id=study_id,kind='collection',version=('SYNTHETIC-' if test else '')+'collection-normal-20s-20261229',
+            main_turns=16,games=3,public_gaps=[2,3,4,5],durations=dict(decision=20,result=15,rest=120),
+            due='2027-01-15',order_cursor=0,lottery_policy='normal',fine_by_person=dict(participants),
+            participants=dict(participants),external_surveys_enabled=False,secret=secrets.token_hex(32),
+            bundle=copy.deepcopy(self.profile_bundle),rules={})
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            previous=db.execute('SELECT config FROM followup_studies WHERE id=?',(study_id,)).fetchone()
+            if previous:
+                if json.loads(previous['config']).get('participants')!=participants:
+                    raise ValueError('登録済みの参加者設定は上書きできません。')
+            else:
+                db.execute('INSERT INTO followup_studies(id,created,config) VALUES(?,?,?)',(study_id,now,json.dumps(config,ensure_ascii=False)))
+        return dict(study_id=study_id,count=len(participants))
+
     def start_common_followup(self,label,consent,now=None):
         if not isinstance(label,str):raise ValueError('参加者IDを確認してください。')
         label=label.strip().upper()
         study=COMMON_TEST_STUDY if label in ('TEST','TEST0') else COMMON_STUDY
+        if label in ('TESTDATA','TESTDATA0'):study=COLLECTION_TEST_STUDY
+        elif study==COMMON_STUDY:
+            with self.connection() as db:
+                row=db.execute('SELECT config FROM followup_studies WHERE id=?',(COLLECTION_STUDY,)).fetchone()
+            if row and label in json.loads(row['config']).get('participants',{}):study=COLLECTION_STUDY
         return self.start_followup(study,'',label,consent,now=now,common_entry=True)
 
     def start_followup(self,study_id,invite,label,consent,now=None,*,common_entry=False):
@@ -125,13 +165,16 @@ class FollowupMixin:
         token=secrets.token_urlsafe(32)
         with self.study(study_id) as (db,c):
             normalized=label.strip().upper()
-            person=c['bundle']['aliases'].get(normalized)
+            collection=c.get('kind')=='collection'
+            person=normalized if collection and normalized in c.get('participants',{}) else c['bundle']['aliases'].get(normalized)
             if common_entry:
                 # Shared entry accepts the distributed full ID, not a one-letter alias.
-                valid=(study_id in (COMMON_STUDY,COMMON_TEST_STUDY) and len(normalized)>=4 and
-                       person in {p['id'] for p in c['bundle']['profiles']})
+                allowed=c.get('participants',{}) if collection else {p['id'] for p in c['bundle']['profiles']}
+                valid=(study_id in (COMMON_STUDY,COMMON_TEST_STUDY,COLLECTION_STUDY,COLLECTION_TEST_STUDY) and len(normalized)>=4 and person in allowed)
                 if study_id==COMMON_TEST_STUDY:
                     valid=valid and normalized in ('TEST','TEST0') and c['version'].startswith('SYNTHETIC')
+                if study_id==COLLECTION_TEST_STUDY:
+                    valid=valid and normalized in ('TESTDATA','TESTDATA0') and c['version'].startswith('SYNTHETIC')
                 if not valid:raise ValueError('参加者IDを確認してください。')
             elif not person or not secrets.compare_digest(invite,self.invitation(c,person)):
                 raise ValueError('案内リンクと参加者IDの組み合わせを確認してください。')
@@ -143,7 +186,7 @@ class FollowupMixin:
                 if s['phase'] in ('decision','result'):self.pause_followup_state(db,s,now,'new_device')
                 db.execute('UPDATE sessions SET state=? WHERE id=?',(json.dumps(s,ensure_ascii=False),s['id']))
                 return dict(code=s['code'],token=token,resumed=True,study_id=study_id)
-            profile=next(p for p in c['bundle']['profiles'] if p['id']==person)
+            profile=dict(id=person,ct_median=5.) if collection else next(p for p in c['bundle']['profiles'] if p['id']==person)
             if c.get('lottery_policy')=='normal':order=['normal']*3
             else:
                 orders=list(itertools.permutations(CONDITIONS))
@@ -153,13 +196,13 @@ class FollowupMixin:
             c['order_cursor']+=1
             fine=c.get('fine_by_person',{}).get(person,True)
             s=dict(id=secrets.token_hex(16),code=secrets.token_hex(4).upper(),seed=secrets.token_hex(16),created=now,
-                mode='bot',rt_feedback=False,phase='setup_primary',stage='main',game=1,turn=1,deadline=None,
+                mode='bot',rt_feedback=False,phase='collection_setup' if collection else 'setup_primary',stage='main',game=1,turn=1,deadline=None,
                 players=[self.new_player(i+2,bot=True) for i in range(7)],choices={},tentative_choices={},
-                durations=c['durations'],timing_profile='bot_self_paced',decision_progression='confirmed',
+                durations=c['durations'],timing_profile='bot_collection20' if collection else 'bot_self_paced',decision_progression='confirmed',
                 protocol_version=c['version'],sound_notifications=False,games=3,main_turns=c['main_turns'],
                 public_gaps=c['public_gaps'],fine_enabled=fine,
                 settlement_rule='rank-weighted-fine-20261222' if fine else 'rank-reward-no-fine-20261228',interrupted_reason=None,
-                study_id=study_id,due=c['due'],condition_order=order,condition=order[0],
+                study_id=study_id,study_kind='collection' if collection else 'support',human_opponents='learned_bots',due=c['due'],condition_order=order,condition=order[0],
                 is_test=c['version'].startswith('SYNTHETIC'),
                 participant_profile=copy.deepcopy(profile),bot_pool=copy.deepcopy(c['bundle']['profiles']),
                 rules=copy.deepcopy(c['rules']),profile_version=c['bundle']['version'],
@@ -176,6 +219,9 @@ class FollowupMixin:
         now=time.time() if now is None else now
         with self.transaction(code) as (db,s):
             self.player(s,token)
+            if s.get('study_kind')=='collection':
+                if step!='collection' or s['phase']!='collection_setup':raise ValueError('開始画面を確認してください。')
+                s['last_seen']=now;self.start_game(db,s,now);return
             expected={'primary':'setup_primary','profile':'setup_profile','game':'game_setup'}
             if s.get('study_id') is None or s['phase']!=expected.get(step):raise ValueError('設定画面を確認してください。')
             if step in ('primary','game'):
@@ -202,7 +248,7 @@ class FollowupMixin:
         now=time.time() if now is None else now
         with self.transaction(code) as (db,s):
             p=self.player(s,token)
-            if not s.get('study_id'):raise ValueError('この回では基準変更を利用できません。')
+            if not s.get('study_id') or s.get('study_kind')=='collection':raise ValueError('この回では基準変更を利用できません。')
             allowed=s['phase'] in ('result','break','game_setup') or (s['phase']=='decision' and p['id'] in s.get('tentative_choices',{}))
             if not allowed:raise ValueError('判断中は基準の編集をロックしています。仮選択後に変更できます。')
             settings=support.validate_settings(settings)
@@ -233,6 +279,7 @@ class FollowupMixin:
         return int(rng.random()<prob),prob
 
     def support_for_choice(self,db,s,p,choice,rt):
+        if s.get('study_kind')=='collection':return [],None
         rows=[json.loads(r[0]) for r in db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=? ORDER BY turn',(s['id'],s['stage'],s['game'],p['id']))]
         return support.messages(s,p,rows,choice,rt,s['rules'],self.distribution)
 
@@ -313,11 +360,11 @@ class FollowupMixin:
         if phase=='break':
             survey_ok=not s.get('external_surveys_enabled') or s.get('survey_acknowledgements',{}).get(f"game:{s['game']}")
             if now>=s['deadline'] and survey_ok and all(p['ready'] for p in s['players']):
-                s.update(game=s['game']+1,phase='game_setup',deadline=None)
+                s.update(game=s['game']+1,phase='collection_setup' if s.get('study_kind')=='collection' else 'game_setup',deadline=None)
                 s['condition']=s['condition_order'][s['game']-1]
                 if s.get('pending_support_settings'):s['support_settings']=s.pop('pending_support_settings')
             return True
-        return phase in ('setup_primary','setup_profile','game_setup','followup_games_finished','paused')
+        return phase in ('setup_primary','setup_profile','game_setup','collection_setup','followup_games_finished','paused')
 
     def followup_public_state(self,s,p,now=None):
         if not s.get('study_id'):return {}
@@ -327,7 +374,7 @@ class FollowupMixin:
             for c in s['participant_profile'].get('trait_candidates',[]):
                 pair=TRAIT_TEXT[c['factor']]
                 candidates.append(dict(factor=c['factor'],text='過去のモデルでは、'+pair[0 if c['direction']>0 else 1]+'が候補として見られました。'))
-        return dict(study_id=s['study_id'],is_test=s.get('is_test',False),fine_enabled=s.get('fine_enabled',True),
+        return dict(study_id=s['study_id'],study_kind=s.get('study_kind','support'),is_test=s.get('is_test',False),fine_enabled=s.get('fine_enabled',True),
             external_surveys=self.external_survey_state(s,p),support_review=s.get('support_review',[]) if s['phase']=='followup_games_finished' else [],
             due=s['due'],main_turns=s['main_turns'],condition=s['condition'],
             condition_name=CONDITION_NAMES[s['condition']],condition_table=[dict(n=n,human=win_probability(s['condition'],n)) for n in range(5,9)],
@@ -336,5 +383,5 @@ class FollowupMixin:
             timing_interrupted=s.get('timing_interrupted',False),
             trait_candidates=candidates,support_messages=tentative.get('messages',[]) if tentative else [],
             questionnaire_status=s.get('questionnaire_status','not_configured'),
-            settings_editable=s['phase'] in ('result','break','game_setup') or bool(tentative and s['phase']=='decision'),
+            settings_editable=s.get('study_kind')!='collection' and (s['phase'] in ('result','break','game_setup') or bool(tentative and s['phase']=='decision')),
             decision_elapsed=max(0,(time.time() if now is None else now)-s['phase_started']) if s['phase']=='decision' else 0)
