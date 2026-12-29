@@ -135,7 +135,7 @@ class ExperimentApp:
         elif path == '/api/join':
             return 200, {'token': engine.join(data.get('code', '').upper(), data.get('participant_label'))}
         elif path == '/api/followup/start':
-            return 200,engine.start_followup(data.get('study',''),data.get('invite',''),data.get('participant_label',''),data.get('consent'))
+            return 200,engine.start_followup(data.get('study',''),data.get('invite',''),data.get('participant_label',''),None,researcher_managed=True)
         elif path in ('/api/followup/common/start','/api/protocol/start'):
             if self.require_durable_followup and not engine.database_url:
                 raise ValueError('支援試用の記録保存先を確認してください。')
@@ -145,7 +145,7 @@ class ExperimentApp:
                 if len(self.followup_login_failures)>=20:
                     return 429,{'error':'しばらく待ってからログインしてください。'}
             try:
-                result=engine.start_protocol(data.get('entry_code',''),data.get('participant_label',''),data.get('consent')) if path=='/api/protocol/start' else engine.start_common_followup(data.get('participant_label',''),data.get('consent'))
+                result=engine.start_protocol(data.get('entry_code',''),data.get('participant_label','')) if path=='/api/protocol/start' else engine.start_common_followup(data.get('participant_label',''),None,researcher_managed=True)
             except ValueError:
                 with self.lock:self.followup_login_failures.append(time.monotonic())
                 raise

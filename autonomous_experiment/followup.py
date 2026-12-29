@@ -147,7 +147,7 @@ class FollowupMixin:
                 db.execute('INSERT INTO followup_studies(id,created,config) VALUES(?,?,?)',(study_id,now,json.dumps(config,ensure_ascii=False)))
         return dict(study_id=study_id,count=len(participants))
 
-    def start_common_followup(self,label,consent,now=None):
+    def start_common_followup(self,label,consent,now=None,*,researcher_managed=False):
         if not isinstance(label,str):raise ValueError('参加者IDを確認してください。')
         label=label.strip().upper()
         study=COMMON_TEST_STUDY if label in ('TEST','TEST0') else COMMON_STUDY
@@ -156,7 +156,7 @@ class FollowupMixin:
             with self.connection() as db:
                 row=db.execute('SELECT config FROM followup_studies WHERE id=?',(COLLECTION_STUDY,)).fetchone()
             if row and label in json.loads(row['config']).get('participants',{}):study=COLLECTION_STUDY
-        return self.start_followup(study,'',label,consent,now=now,common_entry=True)
+        return self.start_followup(study,'',label,consent,now=now,common_entry=True,researcher_managed=researcher_managed)
 
     def protocol_entries(self):
         """Administrator-only list: several independent entry codes stay active."""
@@ -187,17 +187,17 @@ class FollowupMixin:
             c.setdefault('entry_codes',{})[code]=dict(kind=kind,fine_enabled=fine_enabled if kind=='collection' else None,created=now)
         return next(r for r in self.protocol_entries() if r['entry_code']==code)
 
-    def start_protocol(self,entry_code,label,consent,now=None):
+    def start_protocol(self,entry_code,label,consent=None,now=None):
         if not isinstance(entry_code,str) or not isinstance(label,str):raise ValueError('参加コードとIDを確認してください。')
         code=entry_code.strip().upper()
         entry=next((r for r in self.protocol_entries() if r['entry_code']==code),None)
-        if entry:return self.start_followup(entry['study_id'],'',label,consent,now=now,entry_code=code)
+        if entry:return self.start_followup(entry['study_id'],'',label,None,now=now,entry_code=code,researcher_managed=True)
         # Ordinary eight-human rooms retain their original participant codes.
         return dict(code=code,token=self.join(code,label),resumed=False)
 
-    def start_followup(self,study_id,invite,label,consent,now=None,*,common_entry=False,entry_code=None):
+    def start_followup(self,study_id,invite,label,consent,now=None,*,common_entry=False,entry_code=None,researcher_managed=False):
         now=time.time() if now is None else now
-        if consent is not True:raise ValueError('説明を確認し、参加と研究利用への同意を選んでください。')
+        if not researcher_managed and consent is not True:raise ValueError('説明を確認し、参加と研究利用への同意を選んでください。')
         if not isinstance(label,str) or not isinstance(invite,str):raise ValueError('案内リンクと参加者IDを確認してください。')
         token=secrets.token_urlsafe(32)
         with self.study(study_id) as (db,c):
@@ -266,12 +266,13 @@ class FollowupMixin:
                 participant_profile=copy.deepcopy(profile),bot_pool=copy.deepcopy(c['bundle']['profiles']),
                 rules=copy.deepcopy(c['rules']),profile_version=c['bundle']['version'],
                 external_surveys_enabled=c.get('external_surveys_enabled',False),survey_acknowledgements={},support_review=[],
-                last_seen=now,timing_interrupted=False,accepted_traits=[],consent=dict(at=now,version=c['version']),
+                last_seen=now,timing_interrupted=False,accepted_traits=[],
+                consent=dict(method='researcher_managed',confirmed_in_app=False) if researcher_managed else dict(at=now,version=c['version'],method='participant_checkbox',confirmed_in_app=True),
                 support_settings=dict(goal='固定しない',target=0,budget=0,main={'key':'なし'},secondary={'key':'なし'}))
             p=self.new_player(1,token=token);p['label']=label.strip();s['players'].append(p)
             db.execute('INSERT INTO sessions(id,code,state) VALUES(?,?,?)',(s['id'],s['code'],json.dumps(s,ensure_ascii=False)))
             db.execute('INSERT INTO followup_enrolments(study_id,person_id,session_id,created) VALUES(?,?,?,?)',(study_id,person,s['id'],now))
-            self.event(db,s,'followup_enrolled',{'condition_order':order,'consent_version':c['version']},now)
+            self.event(db,s,'followup_enrolled',{'condition_order':order,'consent_version':None if researcher_managed else c['version'],'consent_method':s['consent']['method']},now)
             return dict(code=s['code'],token=token,resumed=False,study_id=study_id)
 
     def save_setup(self,code,token,step,data,now=None):

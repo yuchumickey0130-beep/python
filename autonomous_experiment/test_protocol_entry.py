@@ -52,7 +52,9 @@ class ProtocolEntryTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.e.start_protocol(yes,'V123',True,now=2)
         again=self.e.start_protocol(no,'v123',True,now=3)
         self.assertEqual(again['code'],r['code']);self.assertTrue(again['resumed'])
-        with self.assertRaises(ValueError):self.e.start_protocol(no,'W123',False,now=3)
+        outside=self.e.start_protocol(no,'W123',now=3)
+        with self.e.transaction(outside['code']) as (_,s):
+            self.assertEqual(s['consent'],dict(method='researcher_managed',confirmed_in_app=False))
 
     def test_support_requires_its_own_known_profile(self):
         code=self.e.create_protocol_entry('support',now=0)['entry_code']
@@ -91,7 +93,7 @@ class ProtocolEntryTests(unittest.TestCase):
         b=call('/api/admin/protocol/create',dict(kind='support'),admin)
         self.assertEqual((a['status'],b['status']),(200,200))
         self.assertEqual(len(call('/api/admin/protocol/entries',token=admin)['body']),2)
-        person=call('/api/protocol/start',dict(entry_code=a['body']['entry_code'],participant_label='V234',consent=True))
+        person=call('/api/protocol/start',dict(entry_code=a['body']['entry_code'],participant_label='V234'))
         self.assertEqual(person['status'],200)
         self.assertEqual(call('/api/admin/protocol/entries',token=person['body']['token'])['status'],403)
 

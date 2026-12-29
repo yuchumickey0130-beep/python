@@ -110,21 +110,11 @@ window.followupUI=(()=>{
     $('code').closest('label').hidden=!launch.code_entry;
     $('code').required=!!launch.code_entry;
     if(launch.common||launch.code_entry){$('participant-id').placeholder='配布されたIDをすべて入力';$('participant-id').pattern='[A-Za-z0-9_\\-]{4,32}';}
-    $('followup-notice').hidden=false;
-    $('followup-notice').innerHTML=`<h3>支援システムの試用</h3><p>案内された参加者IDを入力してください。基本設定は自動で割り当てられます。</p><details><summary>説明と同意</summary><p>経済的なリスクを伴う選択の傾向と、本人の目標・基準に沿う支援の使われ方を調べる研究です。18歳以上の、案内を受けた方を対象とします。</p><p>過去の実験記録から準備したモデルを用い、11ターンの対Botゲームを３回行います。３ゲームとも通常の成功抽選で行います。罰金の有無は以前の学習用実験に合わせ、各ゲーム前に表示します。ゲーム間で日を分けて続けられます。１ゲームと直後のGoogleフォームへの送信までは、なるべく同じ日に行ってください。回答の目安は2027年１月15日です。</p><p>選択、資産、判断時間・結果確認時間、支援の提示、基準の変更を記録します。各ゲーム後の質問紙を３回、最終比較の質問紙を１回、Googleフォームで回答していただきます。支援は利益を保証するものではなく、最終的な選択はご自身で行います。実際の報酬の支払いや罰金の徴収はありません。</p><p>参加は任意です。参加しないこと、途中でやめることによる不利益はありません。</p><p>記録は研究用IDで管理し、氏名等の対応情報と分けます。Streamlitと外部の非公開データベースを利用し、質問紙はGoogleフォームで回収して、研究担当者が管理します。卒業論文・修士段階の同じ研究目的の解析・研究発表に用い、個人を特定できる形では公表しません。</p><p>実施者：安立優月／研究責任者：清野健。問い合わせや参加・データ利用の撤回は、案内メッセージへの返信でお知らせください。個別削除の申し出は最終参加の翌日から14日以内にお願いします。画面の「中止」は記録の削除とは別です。</p></details><p><label><input type="checkbox" id="followup-consent">説明を読み、任意の参加と記録の研究利用に同意します</label></p><button id="reenter-followup" type="button" class="small">IDを入力して入り直す</button>`;
-    if(launch.common||launch.code_entry)$('followup-notice').innerHTML=$('followup-notice').innerHTML
-      .replace('<h3>支援システムの試用</h3>','<h3>反復投資課題</h3>')
-      .replace('<p>過去の実験記録から準備したモデルを用い、','<p><b>初めて参加する方：</b>支援なしで16ターン×３ゲームを行います。判断は最大20秒で、確定するとすぐ結果へ進みます。結果表示は15秒、ゲーム間の休憩は最低２分です。７体のBotと対戦し、３ゲームとも通常の成功抽選です。罰金の有無は配布IDに設定され、開始前に確認できます。このデータから後日モデルを準備します。今回のデータ収集には支援試用のフォーム待機はありません。</p><p><b>過去のデータがある方の支援試用：</b>過去の実験記録から準備したモデルを用い、');
-    if(launch.code_entry)$('followup-notice').innerHTML=$('followup-notice').innerHTML
-      .replace('案内された参加者IDを入力してください。基本設定は自動で割り当てられます。','案内された参加コードと参加者IDを入力してください。収集用／支援用などの設定は研究担当者が参加コードに指定しています。開始前に今回のルールを表示します。')
-      .replace('判断は最大20秒で、確定するとすぐ結果へ進みます。','判断は最大20秒で、投資／非投資を押すとそのまま確定し、すぐ結果へ進みます。')
-      .replace('罰金の有無は配布IDに設定され、','罰金の有無は参加コードに設定され、');
     $('join-form').onsubmit=e=>{e.preventDefault();act(async()=>{
       const path=launch.code_entry?'/api/protocol/start':launch.common?'/api/followup/common/start':'/api/followup/start';
-      const result=await api(path,{...(launch.code_entry?{entry_code:$('code').value.trim().toUpperCase()}:launch.common?{}:{study:launch.study,invite:launch.invite}),participant_label:$('participant-id').value.trim(),consent:$('followup-consent').checked});
+      const result=await api(path,{...(launch.code_entry?{entry_code:$('code').value.trim().toUpperCase()}:launch.common?{}:{study:launch.study,invite:launch.invite}),participant_label:$('participant-id').value.trim()});
       auth={code:result.code,token:result.token,study_id:result.study_id,entry_code:launch.code_entry?$('code').value.trim().toUpperCase():null};savedAuth=auth;localStorage.setItem(authStorageKey,JSON.stringify(auth));key='';phaseKey='';await poll();
     })};
-    $('reenter-followup').onclick=()=>{auth=null;savedAuth=null;state=null;localStorage.removeItem(authStorageKey);showEntry();};
   }
   async function heartbeat(){
     if(presenceBusy||!auth||!state?.study_id||['finished','followup_games_finished','paused'].includes(state.phase))return;
