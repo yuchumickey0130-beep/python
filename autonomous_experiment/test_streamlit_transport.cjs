@@ -42,10 +42,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
   render({id:thirdId,status:200,body:{}});await third;advance();
   assert.equal(requests().at(-1).value.path,'/api/choice','participant action precedes queued polling and heartbeat');
   render({id:requests().at(-1).value.id,status:200,body:{}});await action;advance();
+  assert.equal(requests().at(-1).value.path,'/api/followup/presence','heartbeat is not starved by passive polling');
+  render({id:requests().at(-1).value.id,status:200,body:{}});await heartbeat;advance();
   assert.equal(requests().at(-1).value.path,'/api/state');
-  render({id:requests().at(-1).value.id,status:200,body:{}});await passive;advance();
-  assert.equal(requests().at(-1).value.path,'/api/followup/presence');
-  render({id:requests().at(-1).value.id,status:200,body:{}});await heartbeat;
+  render({id:requests().at(-1).value.id,status:200,body:{}});await passive;
   assert(sent.filter(x=>x.type==='streamlit:setFrameHeight').every(x=>x.height>=500));
   console.log('Streamlit transport: initialization, queue ordering and retry checks passed');
 })().catch(error=>{console.error(error);process.exitCode=1});

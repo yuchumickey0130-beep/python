@@ -7,7 +7,7 @@
   const flush=()=>{if(!ready||active||!queue.length)return;active=queue.shift();transmit();};
   window.experimentBridge=(path,data=null,token='')=>new Promise((resolve,reject)=>{
     const item={message:{id:boot+':'+(++serial),path,data,token},resolve,reject,attempt:0,sentAt:0,queuedAt:Date.now()};
-    const priority=x=>x.message.path==='/api/followup/presence'?2:x.message.data===null?1:0;
+    const priority=x=>x.message.path==='/api/followup/presence'||x.message.data===null?1:0;
     const position=queue.findIndex(x=>priority(x)>priority(item));
     if(position<0)queue.push(item);else queue.splice(position,0,item);flush();
   });
