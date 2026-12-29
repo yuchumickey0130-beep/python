@@ -11,14 +11,14 @@ vm.createContext(context);vm.runInContext(fs.readFileSync(__dirname+'/followup_u
 (async()=>{
  await context.window.followupUI.configure({});
  assert.equal(context.authStorageKey,'repeat-investment-followup-common');
- assert.equal(elements.get('code').required,false);
+ assert.equal(elements.get('code').required,true);
  assert(elements.get('participant-id').pattern.includes('{4,32}'));
- elements.get('participant-id').value='TEST';elements.get('followup-consent').checked=true;
+ elements.get('code').value='D-QA';elements.get('participant-id').value='TESTDATA';elements.get('followup-consent').checked=true;
  await elements.get('join-form').onsubmit({preventDefault(){}});
  await new Promise(setImmediate);
- const start=requests.find(r=>r.path==='/api/followup/common/start');
- assert.deepEqual(JSON.parse(JSON.stringify(start.data)),{participant_label:'TEST',consent:true});
+ const start=requests.find(r=>r.path==='/api/protocol/start');
+ assert.deepEqual(JSON.parse(JSON.stringify(start.data)),{entry_code:'D-QA',participant_label:'TESTDATA',consent:true});
  assert.equal(context.auth.study_id,'synthetic-test');
  assert.equal(JSON.parse(storage.get('repeat-investment-followup-common')).code,'QACODE');
- console.log('Common URL: ID-only start, consent and resume credentials stay in the correct study.');
+ console.log('Code entry: researcher code, ID, consent and resume credentials stay in the correct study.');
 })().catch(e=>{console.error(e);process.exitCode=1});

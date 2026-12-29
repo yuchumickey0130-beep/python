@@ -286,7 +286,8 @@ class Experiment(FollowupMixin):
         with self.transaction(code) as (db,s):
             p = self.player(s,token)
             confirmed = s.get('decision_progression') == 'confirmed'
-            if confirmed and (s['stage'],s['game'],s['turn']) == (stage,game,turn) and p['id'] in s['choices']:
+            single = s.get('decision_progression') == 'single'
+            if (confirmed or single) and (s['stage'],s['game'],s['turn']) == (stage,game,turn) and p['id'] in s['choices']:
                 return False
             if (s['phase'],s['stage'],s['game'],s['turn']) != ('decision',stage,game,turn):
                 raise ValueError('画面が更新されています。再度確認してください。')
@@ -307,9 +308,11 @@ class Experiment(FollowupMixin):
             if confirmed:
                 s['choices'][p['id']].update(initial_choice=tentative['first_choice'],
                     final_choice_time=float(rt),finalization_source='final_confirmation')
+            elif single:
+                s['choices'][p['id']].update(initial_choice=choice,final_choice_time=float(rt),finalization_source='single_selection')
             self.event(db,s,'submitted',{'player_id':p['id'],'turn':turn},now)
             if s.get('study_id'):s['last_seen']=now
-            if confirmed and s['mode']=='bot':
+            if (confirmed or single) and s['mode']=='bot':
                 self.finalize(db,s,now)
         return True
 
@@ -361,6 +364,7 @@ class Experiment(FollowupMixin):
                 initial_choice=c.get('initial_choice'),final_choice_time=c.get('final_choice_time'),
                 finalization_source=c.get('finalization_source','deadline' if c['source']=='timeout' else 'submitted'),
                 condition=s.get('condition','normal'),study_id=s.get('study_id'),main_turns=s.get('main_turns',16),
+                entry_code=s.get('entry_code'),
                 study_kind=s.get('study_kind','support' if s.get('study_id') else None),human_opponents=s.get('human_opponents'),
                 fine_enabled=s.get('fine_enabled'),is_test=s.get('is_test',False),
                 profile_version=s.get('profile_version'),support_rules_version=s.get('rules',{}).get('version'),
@@ -610,6 +614,7 @@ class Experiment(FollowupMixin):
                                      if not p['bot'] and not p['ready']],
                                  'settlement_rule':s.get('settlement_rule')})
                 result[-1].update(study_id=s.get('study_id'),main_turns=s.get('main_turns',16),
+                                  entry_code=s.get('entry_code'),
                                   study_kind=s.get('study_kind','support' if s.get('study_id') else None),
                                   fine_enabled=s.get('fine_enabled'),is_test=s.get('is_test',False),
                                   external_surveys_enabled=s.get('external_surveys_enabled',False),

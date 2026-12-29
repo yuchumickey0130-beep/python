@@ -80,6 +80,9 @@ class ExperimentApp:
         if path == '/api/admin/sessions':
             self.admin(env)
             return 200, self.engine.sessions()
+        if path == '/api/admin/protocol/entries':
+            self.admin(env)
+            return 200,self.engine.protocol_entries()
         if path == '/api/admin/followup/invitations':
             self.admin(env)
             return 200,self.engine.followup_invitations(params.get('study',['support-20270115'])[0])
@@ -124,13 +127,16 @@ class ExperimentApp:
             if self.require_durable_followup and not engine.database_url:
                 raise ValueError('支援試用の案内リンクは、外部の非公開データベースを設定してから作成してください。')
             return 200,engine.create_followup_study()
+        if path == '/api/admin/protocol/create':
+            if self.require_durable_followup and not engine.database_url:raise ValueError('外部の保存先を設定してください。')
+            return 200,engine.create_protocol_entry(data.get('kind'),data.get('fine_enabled'),data.get('is_test',False))
         if path == '/api/admin/stop':
             engine.stop(data['code'], administrator=True)
         elif path == '/api/join':
             return 200, {'token': engine.join(data.get('code', '').upper(), data.get('participant_label'))}
         elif path == '/api/followup/start':
             return 200,engine.start_followup(data.get('study',''),data.get('invite',''),data.get('participant_label',''),data.get('consent'))
-        elif path == '/api/followup/common/start':
+        elif path in ('/api/followup/common/start','/api/protocol/start'):
             if self.require_durable_followup and not engine.database_url:
                 raise ValueError('支援試用の記録保存先を確認してください。')
             with self.lock:
@@ -139,7 +145,7 @@ class ExperimentApp:
                 if len(self.followup_login_failures)>=20:
                     return 429,{'error':'しばらく待ってからログインしてください。'}
             try:
-                result=engine.start_common_followup(data.get('participant_label',''),data.get('consent'))
+                result=engine.start_protocol(data.get('entry_code',''),data.get('participant_label',''),data.get('consent')) if path=='/api/protocol/start' else engine.start_common_followup(data.get('participant_label',''),data.get('consent'))
             except ValueError:
                 with self.lock:self.followup_login_failures.append(time.monotonic())
                 raise

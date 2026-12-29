@@ -34,7 +34,8 @@ class CollectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.engine.save_setup(code,token,'primary',dict(settings=settings()),now=0)
         with self.assertRaises(ValueError):self.engine.update_support_settings(code,token,settings(),now=0)
         self.engine.save_setup(code,token,'collection',{},now=0)
-        self.engine.tentative(code,token,1,1,'main',1,1,now=1)
+        self.assertEqual(v['decision_progression'],'single')
+        with self.assertRaises(ValueError):self.engine.tentative(code,token,1,1,'main',1,1,now=1)
         v=self.engine.view(code,token,now=1)
         self.assertEqual(v['support_messages'],[])
         self.engine.submit(code,token,1,1,'main',1,2,now=2)
@@ -42,7 +43,7 @@ class CollectionTests(unittest.TestCase):
         row=next(r for r in self.engine.records(self.engine.sessions()[0]['id']) if not r['is_bot'])
         self.assertEqual((row['study_kind'],row['human_opponents']),('collection','learned_bots'))
         self.assertIsNone(row['prediction_model']);self.assertIsNone(row['support_settings'])
-        self.assertEqual((row['response_time'],row['final_choice_time']),(1,2))
+        self.assertEqual((row['response_time'],row['final_choice_time']),(2,2))
 
     def test_full_three_games_records_48_human_judgments_and_reuses_progress(self):
         code,token=self.start('NEW02');now=0
@@ -51,7 +52,6 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(v['phase'],'collection_setup')
             self.engine.save_setup(code,token,'collection',{},now=now)
             for turn in range(1,17):
-                self.engine.tentative(code,token,game,turn,'main',turn%2,1,now=now+1)
                 self.engine.submit(code,token,game,turn,'main',turn%2,2,now=now+2)
                 self.engine.confirm_result(code,token,game,turn,'main',1,now=now+3)
                 now+=17;self.engine.tick(now=now)
@@ -76,13 +76,12 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(again['code'],code);self.assertTrue(again['resumed'])
         self.assertEqual(self.engine.view(code,again['token'],now=now+1)['phase'],'followup_games_finished')
 
-    def test_resume_keeps_opponents_and_pending_choice(self):
+    def test_resume_keeps_opponents_before_single_choice(self):
         code,token=self.start();self.engine.save_setup(code,token,'collection',{},now=0)
-        self.engine.tentative(code,token,1,1,'main',0,2,now=2)
         with self.engine.transaction(code) as (_,s):choices=copy.deepcopy(s['choices'])
         again=self.engine.start_common_followup('new01',True,now=3)
         v=self.engine.view(code,again['token'],now=3)
-        self.assertEqual((v['phase'],v['tentative_choice']),('paused',0))
+        self.assertEqual((v['phase'],v['tentative_choice']),('paused',None))
         self.engine.presence(code,again['token'],resume=True,now=100)
         with self.engine.transaction(code) as (_,s):self.assertEqual(s['choices'],choices)
         self.assertEqual(self.engine.view(code,again['token'],now=100)['deadline'],117)

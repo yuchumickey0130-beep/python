@@ -39,7 +39,8 @@ window.followupUI=(()=>{
     return {goal,target:Number($(prefix+'-target').value),budget:Number($(prefix+'-budget').value),main:readCriterion(prefix+'-main'),secondary:secondary?readCriterion(prefix+'-secondary'):{key:'なし'}};
   }
   function condition(s){
-    return `<h3>ゲーム ${s.game}/3</h3><p>このゲームは${s.main_turns}ターンです。４人以下の投資では全員成功、５人以上では４人が成功します。</p><p>各ゲームは500ポイントから始まります。投資額はその時点の資産の10％です。500ポイントなら、非投資で550、投資成功で580、失敗では500になります。</p><p>判断は最大${esc(s.durations?.decision??60)}秒です。まず仮選択して${s.study_kind==='collection'?'内容':'支援'}を確認し、「この内容で確定する」を押すとすぐ結果へ進みます。締切時は最後の仮選択を採用し、未選択なら非投資になります。結果は${esc(s.durations?.result??15)}秒表示します。</p><details><summary>今回の成功抽選</summary><table><tr><th>投資人数（あなたを含む）</th><th>あなたの成功確率</th></tr>${s.condition_table.map(r=>`<tr><td>${r.n}人</td><td>約${(r.human*100).toFixed(1)}％</td></tr>`).join('')}</table><p class="caption">投資した場合の確率です。今回の人数は結果が出るまで分かりません。</p></details><p>${s.fine_enabled===false?'今回は罰金なしです。１〜３位の報酬想定は3,000円・1,500円・1,000円、４〜８位は０円です。':'今回は罰金ありです。１〜３位の報酬想定は3,000円・1,500円・1,000円、４位は０円、５〜８位の罰金想定は投資回数×最終順位×10円です。'}実際のお金の支払いや徴収はありません。</p>`;
+    const single=s.decision_progression==='single';
+    return `<h3>ゲーム ${s.game}/3</h3><p>このゲームは${s.main_turns}ターンです。４人以下の投資では全員成功、５人以上では４人が成功します。</p><p>各ゲームは500ポイントから始まります。投資額はその時点の資産の10％です。500ポイントなら、非投資で550、投資成功で580、失敗では500になります。</p><p>判断は最大${esc(s.durations?.decision??60)}秒です。${single?'「投資する」「投資しない」を押すと、その選択を確定してすぐ結果へ進みます。仮選択や追加の確定操作はありません。未選択のまま締切になると自動非投資になります。':'まず仮選択して支援を確認し、「この内容で確定する」を押すとすぐ結果へ進みます。締切時は最後の仮選択を採用し、未選択なら非投資になります。'}結果は${esc(s.durations?.result??15)}秒表示します。</p><details><summary>今回の成功抽選</summary><table><tr><th>投資人数（あなたを含む）</th><th>あなたの成功確率</th></tr>${s.condition_table.map(r=>`<tr><td>${r.n}人</td><td>約${(r.human*100).toFixed(1)}％</td></tr>`).join('')}</table><p class="caption">投資した場合の確率です。今回の人数は結果が出るまで分かりません。</p></details><p>${s.fine_enabled===false?'今回は罰金なしです。１〜３位の報酬想定は3,000円・1,500円・1,000円、４〜８位は０円です。':'今回は罰金ありです。１〜３位の報酬想定は3,000円・1,500円・1,000円、４位は０円、５〜８位の罰金想定は投資回数×最終順位×10円です。'}実際のお金の支払いや徴収はありません。</p>`;
   }
   function render(s){
     if(s.phase==='break'&&s.external_surveys?.enabled){
@@ -99,25 +100,29 @@ window.followupUI=(()=>{
     if(!value?.study&&!value?.invite){
       if(launch)return;
       if(!commonPending)commonPending=api('/api/followup/common/meta').then(meta=>{
-        if(meta.enabled&&!launch)return configure({study:meta.study_id,common:true});
+        if(meta.enabled&&!launch)return configure({study:meta.study_id,code_entry:true});
       }).catch(()=>{});
       return commonPending;
     }
-    if(!value?.study||(!value?.invite&&!value?.common))return;
-    if(launch?.study===value.study&&launch?.invite===value.invite&&launch?.common===value.common)return;
-    launch=value;authStorageKey='repeat-investment-followup-'+(launch.common?'common':launch.invite);savedAuth=stored(authStorageKey);auth=null;showEntry();
-    $('code').closest('label').hidden=true;
-    $('code').required=false;
-    if(launch.common){$('participant-id').placeholder='配布されたIDをすべて入力';$('participant-id').pattern='[A-Za-z0-9_\\-]{4,32}';}
+    if(!value?.study||(!value?.invite&&!value?.common&&!value?.code_entry))return;
+    if(launch?.study===value.study&&launch?.invite===value.invite&&launch?.common===value.common&&launch?.code_entry===value.code_entry)return;
+    launch=value;authStorageKey='repeat-investment-followup-'+(launch.common||launch.code_entry?'common':launch.invite);savedAuth=stored(authStorageKey);auth=null;showEntry();
+    $('code').closest('label').hidden=!launch.code_entry;
+    $('code').required=!!launch.code_entry;
+    if(launch.common||launch.code_entry){$('participant-id').placeholder='配布されたIDをすべて入力';$('participant-id').pattern='[A-Za-z0-9_\\-]{4,32}';}
     $('followup-notice').hidden=false;
     $('followup-notice').innerHTML=`<h3>支援システムの試用</h3><p>案内された参加者IDを入力してください。基本設定は自動で割り当てられます。</p><details><summary>説明と同意</summary><p>経済的なリスクを伴う選択の傾向と、本人の目標・基準に沿う支援の使われ方を調べる研究です。18歳以上の、案内を受けた方を対象とします。</p><p>過去の実験記録から準備したモデルを用い、11ターンの対Botゲームを３回行います。３ゲームとも通常の成功抽選で行います。罰金の有無は以前の学習用実験に合わせ、各ゲーム前に表示します。ゲーム間で日を分けて続けられます。１ゲームと直後のGoogleフォームへの送信までは、なるべく同じ日に行ってください。回答の目安は2027年１月15日です。</p><p>選択、資産、判断時間・結果確認時間、支援の提示、基準の変更を記録します。各ゲーム後の質問紙を３回、最終比較の質問紙を１回、Googleフォームで回答していただきます。支援は利益を保証するものではなく、最終的な選択はご自身で行います。実際の報酬の支払いや罰金の徴収はありません。</p><p>参加は任意です。参加しないこと、途中でやめることによる不利益はありません。</p><p>記録は研究用IDで管理し、氏名等の対応情報と分けます。Streamlitと外部の非公開データベースを利用し、質問紙はGoogleフォームで回収して、研究担当者が管理します。卒業論文・修士段階の同じ研究目的の解析・研究発表に用い、個人を特定できる形では公表しません。</p><p>実施者：安立優月／研究責任者：清野健。問い合わせや参加・データ利用の撤回は、案内メッセージへの返信でお知らせください。個別削除の申し出は最終参加の翌日から14日以内にお願いします。画面の「中止」は記録の削除とは別です。</p></details><p><label><input type="checkbox" id="followup-consent">説明を読み、任意の参加と記録の研究利用に同意します</label></p><button id="reenter-followup" type="button" class="small">IDを入力して入り直す</button>`;
-    if(launch.common)$('followup-notice').innerHTML=$('followup-notice').innerHTML
+    if(launch.common||launch.code_entry)$('followup-notice').innerHTML=$('followup-notice').innerHTML
       .replace('<h3>支援システムの試用</h3>','<h3>反復投資課題</h3>')
       .replace('<p>過去の実験記録から準備したモデルを用い、','<p><b>初めて参加する方：</b>支援なしで16ターン×３ゲームを行います。判断は最大20秒で、確定するとすぐ結果へ進みます。結果表示は15秒、ゲーム間の休憩は最低２分です。７体のBotと対戦し、３ゲームとも通常の成功抽選です。罰金の有無は配布IDに設定され、開始前に確認できます。このデータから後日モデルを準備します。今回のデータ収集には支援試用のフォーム待機はありません。</p><p><b>過去のデータがある方の支援試用：</b>過去の実験記録から準備したモデルを用い、');
+    if(launch.code_entry)$('followup-notice').innerHTML=$('followup-notice').innerHTML
+      .replace('案内された参加者IDを入力してください。基本設定は自動で割り当てられます。','案内された参加コードと参加者IDを入力してください。収集用／支援用などの設定は研究担当者が参加コードに指定しています。開始前に今回のルールを表示します。')
+      .replace('判断は最大20秒で、確定するとすぐ結果へ進みます。','判断は最大20秒で、投資／非投資を押すとそのまま確定し、すぐ結果へ進みます。')
+      .replace('罰金の有無は配布IDに設定され、','罰金の有無は参加コードに設定され、');
     $('join-form').onsubmit=e=>{e.preventDefault();act(async()=>{
-      const path=launch.common?'/api/followup/common/start':'/api/followup/start';
-      const result=await api(path,{...(launch.common?{}:{study:launch.study,invite:launch.invite}),participant_label:$('participant-id').value.trim(),consent:$('followup-consent').checked});
-      auth={code:result.code,token:result.token,study_id:result.study_id||launch.study};savedAuth=auth;localStorage.setItem(authStorageKey,JSON.stringify(auth));key='';phaseKey='';await poll();
+      const path=launch.code_entry?'/api/protocol/start':launch.common?'/api/followup/common/start':'/api/followup/start';
+      const result=await api(path,{...(launch.code_entry?{entry_code:$('code').value.trim().toUpperCase()}:launch.common?{}:{study:launch.study,invite:launch.invite}),participant_label:$('participant-id').value.trim(),consent:$('followup-consent').checked});
+      auth={code:result.code,token:result.token,study_id:result.study_id,entry_code:launch.code_entry?$('code').value.trim().toUpperCase():null};savedAuth=auth;localStorage.setItem(authStorageKey,JSON.stringify(auth));key='';phaseKey='';await poll();
     })};
     $('reenter-followup').onclick=()=>{auth=null;savedAuth=null;state=null;localStorage.removeItem(authStorageKey);showEntry();};
   }
@@ -133,12 +138,22 @@ window.followupUI=(()=>{
     const result=await api('/api/admin/followup/create',{},adminToken);
     const base=window.experimentPublicUrl||window.location.href.split('?')[0];
     const links=result.invitations;
-    $('followup-links').innerHTML='<p>全員に同じURLを送り、それぞれ配布済みの参加者IDでログインしてもらってください。３ゲームとも通常の成功抽選で、罰金の有無は学習時の設定を引き継ぎます。</p><label>共通URL<input type="text" readonly value="'+esc(base)+'"></label><button id="download-invites">参加者一覧を保存</button><table><tr><th>参加者ID</th><th>状態</th></tr>'+links.map(row=>`<tr><td>${esc(row.participant_id)}</td><td>${row.started?'開始済み':'未開始'}</td></tr>`).join('')+'</table>';
+    $('followup-links').innerHTML='<p>全員に共通URL・上で発行した支援用参加コードを送り、各自の参加者IDと一緒に入力してもらってください。３ゲームとも通常の成功抽選で、罰金の有無は学習時の設定を引き継ぎます。</p><label>共通URL<input type="text" readonly value="'+esc(base)+'"></label><button id="download-invites">参加者一覧を保存</button><table><tr><th>参加者ID</th><th>状態</th></tr>'+links.map(row=>`<tr><td>${esc(row.participant_id)}</td><td>${row.started?'開始済み':'未開始'}</td></tr>`).join('')+'</table>';
     $('download-invites').onclick=()=>{
       const csv='participant_id,started\r\n'+links.map(row=>[row.participant_id,String(row.started)].map(v=>'"'+v.replace(/"/g,'""')+'"').join(',')).join('\r\n');
       const url=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));
       const a=document.createElement('a');a.href=url;a.download='participant_status_private.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     };
   });
-  return {handles:(phase,s)=>phases.has(phase)||(phase==='break'&&s?.external_surveys?.enabled),render,advice,panel,bind,configure};
+  async function codeList(){
+    const rows=await api('/api/admin/protocol/entries',null,adminToken);
+    $('protocol-codes').innerHTML='<table><tr><th>参加コード</th><th>用途</th><th>条件</th></tr>'+rows.map(r=>`<tr><td>${esc(r.entry_code)}</td><td>${r.is_test?'テスト：':''}${r.kind==='collection'?'データ収集':'支援試用'}</td><td>${r.main_turns}ターン×３／最大${r.durations.decision}秒<br>${r.kind==='support'?'罰金は学習時と同じ':r.fine_enabled?'罰金あり':'罰金なし'}</td></tr>`).join('')+'</table>';
+  }
+  if($('create-protocol')){
+    $('protocol-kind').onchange=()=>{$('protocol-fine').disabled=$('protocol-kind').value==='support';};
+    $('create-protocol').onclick=()=>act(async()=>{await api('/api/admin/protocol/create',{kind:$('protocol-kind').value,fine_enabled:$('protocol-fine').value==='yes',is_test:$('protocol-test').checked},adminToken);await codeList();});
+    $('reload-protocol').onclick=()=>act(codeList);
+  }
+  if(typeof adminToken!=='undefined'&&adminToken&&$('protocol-codes'))act(codeList);
+  return {handles:(phase,s)=>phases.has(phase)||(phase==='break'&&s?.external_surveys?.enabled),render,advice,panel,bind,configure,codes:codeList};
 })();
