@@ -152,6 +152,8 @@ class ExperimentApp:
             return 200,result
         elif path == '/api/followup/setup':
             engine.save_setup(data['code'],token,data['step'],data['answers'])
+        elif path == '/api/followup/begin':
+            engine.begin_followup_stage(data['code'],token,data.get('step'))
         elif path == '/api/followup/settings':
             engine.update_support_settings(data['code'],token,data['settings'])
         elif path == '/api/followup/presence':

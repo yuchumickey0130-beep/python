@@ -19,6 +19,7 @@ COMMON_TEST_STUDY='qa-common-entry-20261228'
 COLLECTION_STUDY='collection-20270115'
 COLLECTION_TEST_STUDY='qa-collection-20261229'
 GAME_FLOW_REVISION='normal-final-result-self-paced-20261229'
+PRACTICE_REVISION='explicit-three-turn-practice-20261230'
 CONDITION_NAMES={'bot_advantage':'Bot有利','normal':'通常','human_advantage':'人有利'}
 TRAIT_TEXT={
  'H':('それまでの投資割合が高い場面ほど、投資を選びやすい反応','それまでの投資割合が高い場面ほど、投資を控えやすい反応'),
@@ -81,7 +82,7 @@ class FollowupMixin:
                         elif self.profile_bundle['version'].upper().startswith('SYNTHETIC'):fine=True
                         else:raise ValueError('学習時の罰金設定をプロフィールに登録してください。')
                     fine_by_person[profile['id']]=fine
-                config=dict(id=study_id,version='followup-normal-fine-20261228',main_turns=11,games=3,public_gaps=[1,2,3,4],
+                config=dict(id=study_id,version='followup-normal-fine-20261228',main_turns=11,games=3,public_gaps=[1,2,3,4],practice_turns=3,practice_revision=PRACTICE_REVISION,
                     durations=dict(decision=60,result=30,rest=0),manual_game_summary=True,game_flow_revision=GAME_FLOW_REVISION,result_progression='confirmed',timing_revision='30s-results-confirm-20261229',due='2027-01-15',order_cursor=0,
                     lottery_policy='normal',fine_by_person=fine_by_person,external_surveys_enabled=True,
                     secret=secrets.token_hex(32),bundle=copy.deepcopy(self.profile_bundle),rules=copy.deepcopy(self.support_rules))
@@ -134,7 +135,7 @@ class FollowupMixin:
             raise ValueError('テストには架空プロフィールを使用してください。')
         now=time.time() if now is None else now
         config=dict(id=study_id,kind='collection',version=('SYNTHETIC-' if test else '')+'collection-normal-20s-20261229',
-            main_turns=16,games=3,public_gaps=[2,3,4,5],durations=dict(decision=30,result=30,rest=0),manual_game_summary=True,game_flow_revision=GAME_FLOW_REVISION,result_progression='confirmed',timing_revision='30s-results-confirm-20261229',
+            main_turns=16,games=3,practice_turns=3,practice_revision=PRACTICE_REVISION,public_gaps=[2,3,4,5],durations=dict(decision=30,result=30,rest=0),manual_game_summary=True,game_flow_revision=GAME_FLOW_REVISION,result_progression='confirmed',timing_revision='30s-results-confirm-20261229',
             due='2027-01-15',order_cursor=0,lottery_policy='normal',fine_by_person=dict(participants),
             participants=dict(participants),external_surveys_enabled=False,secret=secrets.token_hex(32),
             bundle=copy.deepcopy(self.profile_bundle),rules={})
@@ -274,8 +275,10 @@ class FollowupMixin:
                 order=c['orders'][c['order_cursor']%6]
             c['order_cursor']+=1
             fine=c.get('fine_by_person',{}).get(person,True)
+            practice_turns=c.get('practice_turns',0)
             s=dict(id=secrets.token_hex(16),code=secrets.token_hex(4).upper(),seed=secrets.token_hex(16),created=now,
-                mode='bot',rt_feedback=False,phase='collection_setup' if collection else 'setup_primary',stage='main',game=1,turn=1,deadline=None,
+                mode='bot',rt_feedback=False,phase=('practice_ready' if practice_turns else 'collection_setup') if collection else 'setup_primary',stage='practice' if practice_turns else 'main',game=0 if practice_turns else 1,turn=1,deadline=None,
+                practice_turns=practice_turns,practice_revision=c.get('practice_revision'),
                 players=[self.new_player(i+2,bot=True) for i in range(7)],choices={},tentative_choices={},
                 durations=c['durations'],timing_profile='collection30-result30-20261229' if collection else 'bot_self_paced',decision_progression='single' if collection else 'confirmed',
                 result_progression=c.get('result_progression','deadline'),timing_revision=c.get('timing_revision'),wall_clock_after_computation=live_clock,
@@ -324,14 +327,33 @@ class FollowupMixin:
                 s['accepted_traits']=[k for k,v in answers.items() if v in ('合う','一部合う')]
                 s['support_settings']['secondary']=support.validate_criterion(data['secondary'])
                 self.event(db,s,'profile_response',{'traits':answers,'secondary':s['support_settings']['secondary']},now)
-                s['last_seen']=now;self.start_game(db,s,now)
+                s['last_seen']=now
+                if s['stage']=='practice':s.update(phase='practice_ready',deadline=None)
+                else:self.start_game(db,s,now)
+
+    def begin_followup_stage(self,code,token,step,now=None):
+        now=time.time() if now is None else now
+        with self.transaction(code) as (db,s):
+            self.player(s,token)
+            if not s.get('study_id') or not s.get('practice_turns'):raise ValueError('練習の設定を確認してください。')
+            if step=='practice':
+                if s['stage']=='practice' and s.get('practice_started_at') is not None:return
+                if s['stage']!='practice' or s['phase']!='practice_ready':raise ValueError('練習の開始画面を確認してください。')
+                s['practice_started_at']=now
+            elif step=='main':
+                if s['stage']=='main' and s.get('main_started_at') is not None:return
+                if s['stage']!='practice' or s['phase']!='practice_finished':raise ValueError('練習を終えてから本番を始めてください。')
+                s.update(stage='main',game=1,turn=1,main_started_at=now)
+            else:raise ValueError('開始する内容を確認してください。')
+            self.event(db,s,'participant_started_'+step,dict(stage=s['stage'],game=s['game']),now)
+            self.start_game(db,s,now)
 
     def update_support_settings(self,code,token,settings,now=None):
         now=time.time() if now is None else now
         with self.transaction(code) as (db,s):
             p=self.player(s,token)
             if not s.get('study_id') or s.get('study_kind')=='collection':raise ValueError('この回では基準変更を利用できません。')
-            allowed=s['phase'] in ('result','break','game_setup') or (s['phase']=='decision' and p['id'] in s.get('tentative_choices',{}))
+            allowed=s['phase'] in ('result','break','game_setup','practice_ready','practice_finished') or (s['phase']=='decision' and p['id'] in s.get('tentative_choices',{}))
             if not allowed:raise ValueError('判断中は基準の編集をロックしています。仮選択後に変更できます。')
             settings=support.validate_settings(settings)
             if not s.get('fine_enabled',True) and settings['goal']=='最大罰金':raise ValueError('この回は罰金なしのため、別の目標を選んでください。')
@@ -345,9 +367,9 @@ class FollowupMixin:
         bots=sorted([p for p in s['players'] if p['bot']],key=lambda p:p['number'])
         for bot,profile in zip(bots,selected):bot.update(profile=profile,always_invest=False)
         bots[-1].update(profile=None,always_invest=True)
-        s['condition']=s['condition_order'][s['game']-1]
+        s['condition']=s['condition_order'][0 if s['stage']=='practice' else s['game']-1]
         s['last_seen']=now;s['timing_interrupted']=False
-        self.event(db,s,'followup_game_started',dict(condition=s['condition'],opponents=[p['id'] for p in selected],fixed_bot=1),now)
+        self.event(db,s,'followup_practice_started' if s['stage']=='practice' else 'followup_game_started',dict(condition=s['condition'],opponents=[p['id'] for p in selected],fixed_bot=1),now)
 
     def followup_bot_choice(self,db,s,p,history=None):
         if p.get('always_invest'):return 1,1.
@@ -449,7 +471,11 @@ class FollowupMixin:
         phase=s['phase']
         if phase in ('decision','result') and now-s.get('last_seen',now)>15:
             self.pause_followup_state(db,s,now,'connection_inactive');return True
-        if phase=='result' and now>=s['deadline'] and s['turn']==s['main_turns']:
+        if phase=='result' and s['stage']=='practice' and s.get('practice_turns') and now>=s['deadline'] and s['turn']==s['practice_turns']:
+            s.update(phase='practice_finished',deadline=None,practice_completed_at=now)
+            self.event(db,s,'followup_practice_completed',dict(turns=s['practice_turns']),now)
+            return True
+        if phase=='result' and s['stage']=='main' and now>=s['deadline'] and s['turn']==s['main_turns']:
             if s.get('manual_game_summary'):s.update(phase='game_summary',deadline=None)
             else:self.finish_followup_game(db,s,now)
             return True
@@ -461,7 +487,7 @@ class FollowupMixin:
                 if s.get('pending_support_settings'):s['support_settings']=s.pop('pending_support_settings')
                 if s.get('manual_game_summary'):self.start_game(db,s,now)
             return True
-        return phase in ('setup_primary','setup_profile','game_setup','collection_setup','game_summary','followup_games_finished','paused')
+        return phase in ('setup_primary','setup_profile','game_setup','collection_setup','practice_ready','practice_finished','game_summary','followup_games_finished','paused')
 
     def followup_public_state(self,s,p,now=None):
         if not s.get('study_id'):return {}
@@ -473,12 +499,12 @@ class FollowupMixin:
                 candidates.append(dict(factor=c['factor'],text='過去のモデルでは、'+pair[0 if c['direction']>0 else 1]+'が候補として見られました。'))
         return dict(study_id=s['study_id'],entry_code=s.get('entry_code'),study_kind=s.get('study_kind','support'),is_test=s.get('is_test',False),fine_enabled=s.get('fine_enabled',True),
             external_surveys=self.external_survey_state(s,p),support_review=s.get('support_review',[]) if s['phase']=='followup_games_finished' else [],
-            due=s['due'],main_turns=s['main_turns'],condition=s['condition'],manual_game_summary=s.get('manual_game_summary',False),game_flow_revision=s.get('game_flow_revision'),
+            due=s['due'],main_turns=s['main_turns'],practice_turns=s.get('practice_turns',0),practice_revision=s.get('practice_revision'),condition=s['condition'],manual_game_summary=s.get('manual_game_summary',False),game_flow_revision=s.get('game_flow_revision'),
             condition_name=CONDITION_NAMES[s['condition']],condition_table=[dict(n=n,human=win_probability(s['condition'],n)) for n in range(5,9)],
             support_settings=s['support_settings'],pending_support_settings=s.get('pending_support_settings'),
             end_support_messages=p.get('end_support_messages',[]),
             timing_interrupted=s.get('timing_interrupted',False),
             trait_candidates=candidates,support_messages=tentative.get('messages',[]) if tentative else [],
             questionnaire_status=s.get('questionnaire_status','not_configured'),
-            settings_editable=s.get('study_kind')!='collection' and (s['phase'] in ('result','break','game_setup') or bool(tentative and s['phase']=='decision')),
+            settings_editable=s.get('study_kind')!='collection' and (s['phase'] in ('result','break','game_setup','practice_ready','practice_finished') or bool(tentative and s['phase']=='decision')),
             decision_elapsed=max(0,(time.time() if now is None else now)-s['phase_started']) if s['phase']=='decision' else 0)

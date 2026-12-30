@@ -19,6 +19,7 @@ class ExternalSurveyTests(unittest.TestCase):
         b=bundle();b['profiles'][0]['training_fine_enabled']=False
         self.engine=Experiment(self.path,profile_bundle=b,support_rules=read_support_rules(),external_forms={})
         self.engine.create_followup_study(now=0)
+        with self.engine.study('support-20270115') as (_,c):c['practice_turns']=0  # Existing saved game.
         x=self.engine.start_common_followup('QA00',True,now=0);self.code=x['code'];self.token=x['token']
     def tearDown(self):self.tmp.cleanup()
     def enter(self,now=0):

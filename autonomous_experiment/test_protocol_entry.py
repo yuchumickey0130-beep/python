@@ -14,6 +14,9 @@ class ProtocolEntryTests(unittest.TestCase):
         self.e.create_followup_study(now=0)
         self.e.create_collection_study({'NEW1':False,'NEW2':True},now=0)
         self.e.create_collection_study({'TESTDATA':True,'TESTDATA0':False},study_id=COLLECTION_TEST_STUDY,now=0)
+        # Previously issued codes and already-started studies keep their flow.
+        for study_id in (COMMON_STUDY,COLLECTION_STUDY,COLLECTION_TEST_STUDY):
+            with self.e.study(study_id) as (_,c):c['practice_turns']=0
         with self.e.study(COMMON_STUDY) as (_,c):test=copy.deepcopy(c)
         test.update(id=COMMON_TEST_STUDY,version='SYNTHETIC-SUPPORT')
         test['bundle']['profiles'][0]['id']='TEST';test['bundle']['aliases']={'TEST':'TEST'}

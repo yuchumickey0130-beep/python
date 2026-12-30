@@ -15,6 +15,7 @@ class GameBoundaryTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.path=Path(self.tmp.name)/'synthetic.sqlite3'
         self.engine=Experiment(self.path,profile_bundle=bundle(),support_rules=read_support_rules())
         self.engine.create_collection_study({'QA50':False},now=0)
+        with self.engine.study(COLLECTION_STUDY) as (_,c):c['practice_turns']=0  # Existing saved game.
         login=self.engine.start_common_followup('QA50',True,now=0)
         self.code=login['code'];self.token=login['token']
         self.engine.save_setup(self.code,self.token,'collection',{},now=0)

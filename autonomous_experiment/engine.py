@@ -373,6 +373,7 @@ class Experiment(FollowupMixin):
                 decision_progression=s.get('decision_progression','deadline'),
                 result_progression=s.get('result_progression','deadline'),
                 game_flow_revision=s.get('game_flow_revision'),
+                practice_revision=s.get('practice_revision'),
                 result_display_kind='game_summary' if s['stage']=='main' and s['turn']==s.get('main_turns',16) and not s.get('manual_game_summary') else 'turn_result',
                 phase_timer_policy='after_computation' if s.get('wall_clock_after_computation') else 'legacy',
                 initial_choice=c.get('initial_choice'),final_choice_time=c.get('final_choice_time'),

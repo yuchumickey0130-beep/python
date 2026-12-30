@@ -16,6 +16,8 @@ class CollectionTests(unittest.TestCase):
         self.engine=Experiment(Path(self.tmp.name)/'qa.sqlite3',profile_bundle=bundle(),support_rules=read_support_rules())
         self.engine.create_followup_study(now=0)
         self.engine.create_collection_study({'NEW01':False,'NEW02':True},now=0)
+        # Preserve regression coverage for pre-practice saved studies.
+        with self.engine.study(COLLECTION_STUDY) as (_,c):c['practice_turns']=0
 
     def tearDown(self):self.tmp.cleanup()
 

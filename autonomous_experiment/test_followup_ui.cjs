@@ -66,6 +66,17 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert(migrated.includes('ゲーム2を始める'));assert(!migrated.includes('ルール'));assert(!migrated.includes('checkbox'));
  await elements.get('continue-game').onclick();
  const baseline=mount(collection);
+ const startCount=requests.filter(r=>r.path==='/api/followup/begin').length;
+ const practice=mount({...collection,phase:'practice_ready',stage:'practice',game:0,practice_turns:3});
+ assert(practice.includes('練習を始める'));assert(practice.includes('練習 3ターン'));assert(!practice.includes('ゲーム 0/3'));
+ assert.equal(requests.filter(r=>r.path==='/api/followup/begin').length,startCount,'rendering never starts the clock');
+ await elements.get('practice-begin').onclick();
+ assert(requests.some(r=>r.path==='/api/followup/begin'&&r.data.step==='practice'));
+ const practiceDone=mount({...collection,phase:'practice_finished',stage:'practice',game:0,practice_turns:3});
+ assert(practiceDone.includes('本番を始める'));assert(!practiceDone.includes('アンケート'));
+ await elements.get('main-begin').onclick();
+ assert(requests.some(r=>r.path==='/api/followup/begin'&&r.data.step==='main'));
+ mount(collection);
  assert(baseline.includes('支援なしのデータ収集'));assert(baseline.includes('最大30秒'));
  assert(!baseline.includes('支援を確認'));assert(!baseline.includes('id="followup-setup"'));
  assert(!baseline.includes('id="setup-goal"'));assert.equal(ui.panel({...collection,phase:'decision'}),'');

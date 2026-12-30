@@ -32,6 +32,7 @@ class FollowupTests(unittest.TestCase):
         self.invites=self.engine.create_followup_study(now=0)
         with self.engine.study('support-20270115') as (_,c):
             c['external_surveys_enabled']=False
+            c['practice_turns']=0  # Already-saved studies without an added practice.
             # Preserve coverage for already-saved 15-second, fixed-result sessions.
             c['durations'].update(result=15,rest=120);c['result_progression']='deadline';c['manual_game_summary']=False;c.pop('game_flow_revision',None)
     def tearDown(self):self.tmp.cleanup()

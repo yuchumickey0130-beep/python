@@ -152,7 +152,8 @@ def rt_state(session,player,history,rt,settings=None):
 
 def messages(session,player,history,choice,rt,rules,distribution):
     constants=rules.get('settings',{})
-    if session['turn']<constants.get('モデル通知の開始ターン',4):return [],None
+    practice=session.get('stage')=='practice'
+    if not practice and session['turn']<constants.get('モデル通知の開始ターン',4):return [],None
     setting=session['support_settings'];main=setting['main'];secondary=setting['secondary']
     x,bounds=features(session,player,history,distribution)
     previous=history[-1] if history else None
@@ -182,8 +183,8 @@ def messages(session,player,history,choice,rt,rules,distribution):
     if 'D' in relevant and x['D']==1:add('PUBLIC_NEXT')
     profile=session['participant_profile']
     predicted=probability(profile['prediction'],x)
-    if predicted<=constants.get('投資予測の下限',.2) and choice==1:add('MODEL_LOW')
-    if predicted>=constants.get('投資予測の上限',.8) and choice==0:add('MODEL_HIGH')
+    if not practice and predicted<=constants.get('投資予測の下限',.2) and choice==1:add('MODEL_LOW')
+    if not practice and predicted>=constants.get('投資予測の上限',.8) and choice==0:add('MODEL_HIGH')
     direction,streak=rt_state(session,player,history,rt,constants)
     first=constants.get('時間のカウント開始',4)+constants.get('時間の連続回数',3)-1
     if session['turn']>=first and streak>=constants.get('時間の連続回数',3):
@@ -194,7 +195,7 @@ def messages(session,player,history,choice,rt,rules,distribution):
         trend,history_text=history_trend(hc,history)
         add('H_INVEST' if trend=='投資傾向' else 'H_HOLD' if trend=='非投資傾向' else 'H_PENDING')
         fields['履歴説明']=history_text
-    wealth=player['wealth'];remaining=session.get('main_turns',16)-session['turn']
+    wealth=player['wealth'];remaining=(session.get('practice_turns',3) if practice else session.get('main_turns',16))-session['turn']
     target=setting['target'];goal=setting['goal']
     if goal=='到達資産':
         hold=wealth*1.1**(remaining+1);fail_hold=wealth*1.1**remaining
