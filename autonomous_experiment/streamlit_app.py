@@ -3,6 +3,7 @@ import atexit,os,sys,tempfile,threading
 from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
+from streamlit.errors import StreamlitAPIException
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
@@ -13,7 +14,7 @@ from streamlit_bridge import dispatch_message
 from runtime_config import read_support_rules,read_profile_bundle
 
 st.set_page_config(page_title='反復投資実験',layout='centered')
-APP_BUILD='support-sentence-criteria-20261231.4'
+APP_BUILD='support-sentence-criteria-20261231.5'
 
 
 @st.cache_resource
@@ -72,7 +73,14 @@ def experiment_screen():
         if message.get('id')!=(previous or {}).get('id'):
             st.session_state.experiment_bridge_response=dispatch_message(service['app'],message)
         st.session_state.experiment_bridge_receipt=received
-        st.rerun(scope='fragment')
+        try:
+            st.rerun(scope='fragment')
+        except StreamlitAPIException:
+            # On initial load / a full-app reload the component can still have
+            # a message. Fragment-scoped reruns are forbidden in that context.
+            # Receipt and response are already saved: the app rerun only
+            # delivers the response and must not execute the request twice.
+            st.rerun()
 
 
 experiment_screen()
