@@ -12,8 +12,8 @@ vm.createContext(context);vm.runInContext(fs.readFileSync(__dirname+'/followup_u
 const ui=context.window.followupUI;
 function mount(state){
  for(const id of elements.keys())if(!['pause-followup','prepare-followup'].includes(id))elements.delete(id);
- const html=ui.render(state);
- for(const match of html.matchAll(/<(input|select|div|form|button)[^>]*\bid="([^"]+)"[^>]*>/g)){
+ const html=ui.render(state)+ui.panel(state);
+ for(const match of html.matchAll(/<(input|select|div|form|button|span|p)[^>]*\bid="([^"]+)"[^>]*>/g)){
   const el=element(match[2]);
   el.disabled=/\sdisabled(?:\s|>)/.test(match[0]);
   if(match[1]==='input')el.value=match[0].match(/value="([^"]*)"/)?.[1]||'';
@@ -54,7 +54,30 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert.equal(profileRequest.data.answers.secondary.key,'直前人数');assert(!('traits' in profileRequest.data.answers));
  const modelAdvice=ui.advice({...revised,support_messages:[{id:'MODEL_UP',group:'model',text:'共通文言'},{id:'MODEL_LOW',group:'model',text:'別の共通文言'}],support_headings:{model:'💡 過去の選び方からの参考情報'}});
  assert.equal((modelAdvice.match(/<h4/g)||[]).length,1);assert(modelAdvice.includes('💡 過去の選び方からの参考情報'));
- assert(ui.panel({...revised,phase:'game_summary',settings_editable:true}).includes('criteria-form'));
+ assert(ui.panel({...revised,phase:'game_summary',criteria_editable:true,goal_editable:true}).includes('criteria-form'));
+ const active={...revised,phase:'decision',criteria_editable:false,goal_editable:true};
+ const live=mount(active);
+ assert(live.includes('id="goal-form"'));assert(!live.includes('id="criteria-form"'));assert(live.includes('このゲーム中は変更できません'));
+ elements.get('goal-edit-goal').value='１位';elements.get('goal-edit-goal').onchange();
+ await elements.get('goal-form').onsubmit({preventDefault(){}});
+ const goalRequest=requests.findLast(r=>r.path==='/api/followup/goal');
+ assert.equal(goalRequest.data.goal.goal,'１位');assert(!('main' in goalRequest.data.goal));
+ const boundary=mount({...active,phase:'practice_finished',criteria_editable:true});
+ assert(boundary.includes('練習の前後・ゲーム間のみ'));assert(!boundary.includes('基準値'));assert(!boundary.includes('>比較<'));
+ elements.get('edit-main-key').value='公開順位';elements.get('edit-main-key').onchange();
+ elements.get('edit-main-threshold').value='5';elements.get('edit-main-operator').value='以上';
+ assert.equal(elements.get('edit-main-lead').textContent,'公開時点の順位が');
+ assert.equal(elements.get('edit-main-unit').textContent,'位');
+ assert(elements.get('edit-main-operator').innerHTML.includes('value="以上" selected>以下（下位側）'));
+ await elements.get('criteria-form').onsubmit({preventDefault(){}});
+ const criteriaRequest=requests.findLast(r=>r.path==='/api/followup/settings');
+ assert.equal(criteriaRequest.data.settings.main.threshold,5);assert.equal(criteriaRequest.data.settings.main.operator,'以上');
+ elements.get('edit-main-key').value='投資履歴';elements.get('edit-main-key').onchange();
+ elements.get('edit-main-method').value='直近の連続回数';elements.get('edit-main-method').onchange();
+ assert(elements.get('edit-main-trend').innerHTML.includes('すべて非投資'));
+ elements.get('edit-main-method').value='累積投資率80％以上／20％以下';elements.get('edit-main-method').onchange();
+ assert(elements.get('edit-main-length-row').hidden);assert(elements.get('edit-main-trend').innerHTML.includes('20％以下'));
+ const resultEditor=mount({...active,phase:'result'});assert(!resultEditor.includes('id="criteria-form"'));assert(resultEditor.includes('id="goal-form"'));
  assert(ui.render({...revised,phase:'game_summary',end_support_messages:[{id:'BUDGET_FINAL_OK',group:'goal',text:'確定した予算結果'}]}).includes('確定した予算結果'));
  const noFine=mount({...state,fine_enabled:false});
  assert(noFine.includes('今回は罰金なし'));

@@ -156,6 +156,8 @@ class ExperimentApp:
             engine.begin_followup_stage(data['code'],token,data.get('step'))
         elif path == '/api/followup/settings':
             engine.update_support_settings(data['code'],token,data['settings'])
+        elif path == '/api/followup/goal':
+            engine.update_support_goal(data['code'],token,data['goal'])
         elif path == '/api/followup/presence':
             engine.presence(data['code'],token,resume=data.get('resume') is True,pause=data.get('pause') is True)
         elif path == '/api/followup/survey-confirm':

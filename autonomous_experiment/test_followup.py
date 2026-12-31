@@ -159,14 +159,16 @@ class FollowupTests(unittest.TestCase):
         self.assertEqual((view['phase'],view['tentative_choice']),('paused',1))
         self.assertEqual(self.engine.records(self.engine.sessions()[0]['id']),[])
 
-    def test_criteria_lock_and_next_turn_application(self):
+    def test_criteria_are_locked_throughout_the_game_but_goals_can_change(self):
         code,token,_=self.start();self.enter_game(code,token)
         changed=settings();changed['budget']=0
         with self.assertRaises(ValueError):self.engine.update_support_settings(code,token,changed,now=1)
         self.engine.tentative(code,token,1,1,'main',1,2,now=2)
-        self.engine.update_support_settings(code,token,changed,now=3)
-        self.assertEqual(self.engine.view(code,token)['support_settings']['budget'],600)
+        with self.assertRaises(ValueError):self.engine.update_support_settings(code,token,changed,now=3)
+        self.engine.update_support_goal(code,token,dict(goal='最大罰金',budget=0),now=3)
+        self.assertEqual(self.engine.view(code,token,now=3)['support_settings']['budget'],0)
         self.engine.submit(code,token,1,1,'main',1,5,now=5)
+        with self.assertRaises(ValueError):self.engine.update_support_settings(code,token,changed,now=6)
         self.engine.confirm_result(code,token,1,1,'main',2,now=7)
         self.engine.tick(now=20)
         self.assertEqual(self.engine.view(code,token)['support_settings']['budget'],0)

@@ -4,46 +4,76 @@ window.followupUI=(()=>{
   const phases=new Set(['setup_primary','setup_profile','game_setup','collection_setup','practice_ready','practice_finished','game_summary','followup_games_finished','paused']);
   const criteria=['なし','直前人数','直前成否','公開順位','公開首位差','公開からの経過','次の公開まで','投資履歴'];
   const goals=['固定しない','到達資産','１位','上位４位','最下位回避','最大罰金'];
-  const options=(values,selected)=>values.map(v=>`<option value="${esc(v)}"${v===selected?' selected':''}>${esc(v)}</option>`).join('');
+  const options=(values,selected,labels={})=>values.map(v=>`<option value="${esc(v)}"${v===selected?' selected':''}>${esc(labels[v]||v)}</option>`).join('');
   const number=(id,value,min=0,max=100000)=>`<input id="${id}" type="number" min="${min}" max="${max}" value="${esc(value??'')}" style="width:100%;padding:8px;margin:6px 0 12px">`;
-  const select=(id,values,value)=>`<select id="${id}">${options(values,value)}</select>`;
+  const select=(id,values,value,labels={})=>{
+    const label={operator:'条件の範囲',result:'直前の投資結果',trend:'選択の履歴の条件',action:'条件に当てはまるときの行動'}[id.split('-').pop()];
+    return `<select id="${id}"${label?` aria-label="${label}"`:''}>${options(values,value,labels)}</select>`;
+  };
+  const criterionLabels={'なし':'基準を固定しない','直前人数':'直前の投資人数','直前成否':'直前の投資の成功・失敗','公開順位':'公開時点の順位','公開首位差':'公開時点の首位との資産差','公開からの経過':'前回の公開からの経過ターン','次の公開まで':'次の公開までの残りターン','投資履歴':'自分のこれまでの選択'};
+  const actionLabels={'確認のみ':'その情報を確認する','投資':'投資する','非投資':'投資しない'};
+  const sentenceNumber=(id,value,min,max)=>`<input id="${id}" type="number" min="${min}" max="${max}" step="1" value="${esc(value)}" aria-label="${id.endsWith('length')?'連続する回数':'条件の数値'}">`;
   function criterion(prefix,value={key:'なし'},recommended=false){
     return `<fieldset style="border:1px solid #e6e9ef;border-radius:8px;padding:12px;margin-bottom:16px"><legend>${prefix.endsWith('main')?'主基準':'副基準'}${recommended?'：おすすめ（変更可）':''}</legend>
-      <label>判断に使う情報${select(prefix+'-key',criteria,value.key)}</label>
-      <div id="${prefix}-numeric"><div class="columns"><label>基準値${number(prefix+'-threshold',value.threshold??4)}</label><label>比較${select(prefix+'-operator',['以上','以下'],value.operator||'以上')}</label></div></div>
-      <div id="${prefix}-outcome"><label>直前の結果${select(prefix+'-result',['成功','失敗'],value.result||'成功')}</label></div>
-      <div id="${prefix}-history"><label>判定方法${select(prefix+'-method',['直近の連続回数','累積投資率80％以上／20％以下'],value.method==='rate'?'累積投資率80％以上／20％以下':'直近の連続回数')}</label><div id="${prefix}-length-row"><label>連続回数${number(prefix+'-length',value.length??3,1,16)}</label></div><label>条件${select(prefix+'-trend',['投資傾向','非投資傾向'],value.trend||'投資傾向')}</label><p class="caption">連続回数は直近の選択を使います。累積割合はこのゲームの過去の全選択を使い、20〜80％の間は傾向の判定を保留します。</p></div>
-      <div id="${prefix}-action-row"><label>条件に当てはまるときの方針${select(prefix+'-action',['確認のみ','投資','非投資'],value.action||'確認のみ')}</label></div></fieldset>`;
+      <label>何を参考に選びたいですか？${select(prefix+'-key',criteria,value.key,criterionLabels)}</label>
+      <p class="caption">下の文の枠を変えて、「どんなときに、どうしたいか」を決めてください。「その情報を確認する」なら、投資するかどうかはその場で考えられます。</p>
+      <div id="${prefix}-history-method"><label>履歴の見方${select(prefix+'-method',['直近の連続回数','累積投資率80％以上／20％以下'],value.method==='rate'?'累積投資率80％以上／20％以下':'直近の連続回数')}</label></div>
+      <div class="criterion-sentence">
+        <div id="${prefix}-numeric"><span id="${prefix}-lead"></span>${sentenceNumber(prefix+'-threshold',value.threshold??4,0,100000)}<span id="${prefix}-unit"></span>${select(prefix+'-operator',['以上','以下'],value.operator||'以上')}<span>なら、</span></div>
+        <div id="${prefix}-outcome"><span>直前の投資が</span>${select(prefix+'-result',['成功','失敗'],value.result||'成功',{'成功':'成功した','失敗':'失敗した'})}<span>なら、</span></div>
+        <div id="${prefix}-history"><span id="${prefix}-history-lead"></span><div id="${prefix}-length-row">${sentenceNumber(prefix+'-length',value.length??3,1,16)}<span>回の選択が</span></div>${select(prefix+'-trend',['投資傾向','非投資傾向'],value.trend||'投資傾向')}<span>なら、</span></div>
+        <div id="${prefix}-action-row">${select(prefix+'-action',['確認のみ','投資','非投資'],value.action||'確認のみ',actionLabels)}</div>
+      </div><p id="${prefix}-help" class="caption"></p></fieldset>`;
   }
   function bindCriterion(prefix){
-    function update(){const key=$(prefix+'-key').value;$(prefix+'-numeric').hidden=!['直前人数','公開順位','公開首位差','公開からの経過','次の公開まで'].includes(key);$(prefix+'-outcome').hidden=key!=='直前成否';$(prefix+'-history').hidden=key!=='投資履歴';$(prefix+'-action-row').hidden=key==='なし';$(prefix+'-length-row').hidden=$(prefix+'-method').value!=='直近の連続回数';}
+    function update(){
+      const key=$(prefix+'-key').value,streak=$(prefix+'-method').value==='直近の連続回数';
+      const numeric={'直前人数':['直前の投資人数が','人',0,8],'公開順位':['公開時点の順位が','位',1,8],'公開首位差':['公開時点の首位との資産差が','ポイント',0,100000],'公開からの経過':['前回の公開から','ターン',0,16],'次の公開まで':['次の公開まで残り','ターン',0,16]}[key];
+      $(prefix+'-numeric').hidden=!numeric;$(prefix+'-outcome').hidden=key!=='直前成否';$(prefix+'-history').hidden=key!=='投資履歴';$(prefix+'-history-method').hidden=key!=='投資履歴';$(prefix+'-action-row').hidden=key==='なし';$(prefix+'-length-row').hidden=!streak;
+      if(numeric){$(prefix+'-lead').textContent=numeric[0];$(prefix+'-unit').textContent=numeric[1];const input=$(prefix+'-threshold');input.min=numeric[2];input.max=numeric[3];if(input.value!==''&&(Number(input.value)<numeric[2]||Number(input.value)>numeric[3]))input.value=key==='公開順位'?4:numeric[3];}
+      const operator=$(prefix+'-operator'),op=operator.value;operator.innerHTML=options(['以上','以下'],op,key==='公開順位'?{'以上':'以下（下位側）','以下':'以上（上位側）'}:{});operator.value=op;
+      $(prefix+'-history-lead').textContent=streak?'直近':'このゲームのこれまでの投資率が';
+      const trend=$(prefix+'-trend'),selected=trend.value;trend.innerHTML=options(['投資傾向','非投資傾向'],selected,streak?{'投資傾向':'すべて投資','非投資傾向':'すべて非投資'}:{'投資傾向':'80％以上','非投資傾向':'20％以下'});trend.value=selected;
+      $(prefix+'-help').textContent={'なし':'決まった条件を設けずに進めます。','直前人数':'あなたを含む全員の、前ターンの投資人数を使います。例：５人以上なら、投資しない。','直前成否':'あなたが直前のターンに投資した場合の結果を使います。非投資の後は、この条件には当てはまりません。','公開順位':'直近の公開情報で分かる順位を使います。「５位以下」は５〜８位の下位側です。順位を絞れない場合は、確認する案内になります。','公開首位差':'直近の公開情報で分かる、首位とのポイント差を使います。差を絞れない場合は、確認する案内になります。','公開からの経過':'直近の公開情報が、何ターン前のものかを使います。','次の公開まで':'次に資産分布が公開されるまでの残りターン数を使います。','投資履歴':streak?'このゲームの直近の選択を使います。例：直近３回がすべて投資なら、その情報を確認する。':'このゲームの、今の選択をする前までの全選択を使います。20％より大きく80％より小さい間は、条件に当てはまりません。'}[key];
+    }
     $(prefix+'-key').onchange=update;$(prefix+'-method').onchange=update;update();
   }
   function readCriterion(prefix){
     const key=$(prefix+'-key').value;
+    if(['直前人数','公開順位','公開首位差','公開からの経過','次の公開まで'].includes(key)&&$(prefix+'-threshold').value==='')throw Error('文の中の条件の数値を入力してください。');
+    if(key==='投資履歴'&&$(prefix+'-method').value==='直近の連続回数'&&$(prefix+'-length').value==='')throw Error('連続する回数を入力してください。');
     return {key,action:$(prefix+'-action').value,threshold:Number($(prefix+'-threshold').value),operator:$(prefix+'-operator').value,
       result:$(prefix+'-result').value,trend:$(prefix+'-trend').value,method:$(prefix+'-method').value==='直近の連続回数'?'streak':'rate',length:Number($(prefix+'-length').value)};
   }
-  function settings(prefix,value,secondary=true,fineEnabled=true){
+  function goalFields(prefix,value,fineEnabled=true){
     const availableGoals=fineEnabled?goals:goals.filter(g=>g!=='最大罰金');
-    return `<label>今回の目標${select(prefix+'-goal',availableGoals,value.goal)}</label><div id="${prefix}-target-row"><label>到達したい資産（ポイント）${number(prefix+'-target',value.target||'')}</label></div><div id="${prefix}-budget-row"><label>想定罰金の予算額（円）${number(prefix+'-budget',value.goal==='最大罰金'?value.budget:'')}</label></div>${criterion(prefix+'-main',value.main)}${secondary?criterion(prefix+'-secondary',value.secondary):''}`;
+    return `<label>今回の目標${select(prefix+'-goal',availableGoals,value.goal,{'最大罰金':'想定罰金を予算内に収めたい','到達資産':'目標の資産まで増やしたい','固定しない':'目標を固定しない','１位':'１位を目指したい','上位４位':'上位４位に入りたい','最下位回避':'最下位を避けたい'})}</label><div id="${prefix}-target-row"><label>到達したい資産（ポイント）${number(prefix+'-target',value.target||'')}</label></div><div id="${prefix}-budget-row"><label>想定罰金の予算額（円）${number(prefix+'-budget',value.goal==='最大罰金'?value.budget:'')}</label></div>`;
+  }
+  function settings(prefix,value,secondary=true,fineEnabled=true){
+    return goalFields(prefix,value,fineEnabled)+criterion(prefix+'-main',value.main)+(secondary?criterion(prefix+'-secondary',value.secondary):'');
+  }
+  function bindGoal(prefix){
+    const update=()=>{$(prefix+'-target-row').hidden=$(prefix+'-goal').value!=='到達資産';$(prefix+'-budget-row').hidden=$(prefix+'-goal').value!=='最大罰金';};
+    $(prefix+'-goal').onchange=update;update();
   }
   function bindSettings(prefix,secondary=true){
-    const update=()=>{$(prefix+'-target-row').hidden=$(prefix+'-goal').value!=='到達資産';$(prefix+'-budget-row').hidden=$(prefix+'-goal').value!=='最大罰金';};
-    $(prefix+'-goal').onchange=update;update();bindCriterion(prefix+'-main');if(secondary)bindCriterion(prefix+'-secondary');
+    bindGoal(prefix);bindCriterion(prefix+'-main');if(secondary)bindCriterion(prefix+'-secondary');
   }
-  function readSettings(prefix,secondary=true){
+  function readGoal(prefix){
     const goal=$(prefix+'-goal').value;
     if(goal==='到達資産'&&!$(prefix+'-target').value)throw Error('目標額を入力してください。');
     if(goal==='最大罰金'&&!$(prefix+'-budget').value)throw Error('予算額を入力してください。０円も設定できます。');
-    return {goal,target:Number($(prefix+'-target').value),budget:Number($(prefix+'-budget').value),main:readCriterion(prefix+'-main'),secondary:secondary?readCriterion(prefix+'-secondary'):{key:'なし'}};
+    return {goal,target:Number($(prefix+'-target').value),budget:Number($(prefix+'-budget').value)};
+  }
+  function readSettings(prefix,secondary=true){
+    return {...readGoal(prefix),main:readCriterion(prefix+'-main'),secondary:secondary?readCriterion(prefix+'-secondary'):{key:'なし'}};
   }
   function condition(s){
     const single=s.decision_progression==='single';
     return `<h3>${s.stage==='practice'?'練習 '+(s.practice_turns||3)+'ターン':'ゲーム '+s.game+'/3'}</h3><p>この${s.stage==='practice'?'練習':'ゲーム'}は${s.stage==='practice'?(s.practice_turns||3):s.main_turns}ターンです。４人以下の投資では全員成功、５人以上では４人が成功します。</p><p>各ゲームは500ポイントから始まります。投資額はその時点の資産の10％です。500ポイントなら、非投資で550、投資成功で580、失敗では500になります。</p><p>判断は最大${esc(s.durations?.decision??60)}秒です。${single?'「投資する」「投資しない」を押すと、その選択を確定してすぐ結果へ進みます。仮選択や追加の確定操作はありません。未選択のまま締切になると自動非投資になります。':'まず仮選択して支援を確認し、「この内容で確定する」を押すとすぐ結果へ進みます。締切時は最後の仮選択を採用し、未選択なら非投資になります。'}結果は${esc(s.durations?.result??15)}秒表示します。${s.result_progression==='confirmed'?'結果を確認して「はい」を押すと、待たずに次へ進みます。':''}</p><details><summary>今回の成功抽選</summary><table><tr><th>投資人数（あなたを含む）</th><th>あなたの成功確率</th></tr>${s.condition_table.map(r=>`<tr><td>${r.n}人</td><td>約${(r.human*100).toFixed(1)}％</td></tr>`).join('')}</table><p class="caption">投資した場合の確率です。今回の人数は結果が出るまで分かりません。</p></details><p>${s.fine_enabled===false?'今回は罰金なしです。１〜３位の報酬想定は3,000円・1,500円・1,000円、４〜８位は０円です。':'今回は罰金ありです。１〜３位の報酬想定は3,000円・1,500円・1,000円、４位は０円、５〜８位の罰金想定は投資回数×最終順位×10円です。'}実際のお金の支払いや徴収はありません。</p>`;
   }
   function render(s){
-    if(s.phase==='practice_ready')return (s.study_kind==='collection'?'<h3>最初に操作を練習します</h3><p>あなた１人とBot７体で行います。練習の後、本番は16ターンのゲームを３回続けて行います。各ゲームで相手を抽選し直します。資産分布の公開間隔は２〜５ターンです。</p>'+condition(s):'<h3>支援の操作を練習します</h3><p>仮選択すると、主・副基準や目標に沿う助言を確認できます。選び直しや基準の変更も試せます。「この内容で確定する」を押すと結果へ進みます。</p>')+'<p>練習は３ターンです。練習の資産・選択履歴・投資回数は本番へ持ち越しません。本番は改めて500ポイントから始まります。</p><p>準備ができたら、下のボタンを押してください。</p><button id="practice-begin" class="primary">練習を始める</button>';
+    if(s.phase==='practice_ready')return (s.study_kind==='collection'?'<h3>最初に操作を練習します</h3><p>あなた１人とBot７体で行います。練習の後、本番は16ターンのゲームを３回続けて行います。各ゲームで相手を抽選し直します。資産分布の公開間隔は２〜５ターンです。</p>'+condition(s):'<h3>支援の操作を練習します</h3><p>仮選択すると、主・副基準や目標に沿う助言を確認できます。選び直しや目標の変更も試せます。判断基準は練習後に見直せます。「この内容で確定する」を押すと結果へ進みます。</p>')+'<p>練習は３ターンです。練習の資産・選択履歴・投資回数は本番へ持ち越しません。本番は改めて500ポイントから始まります。</p><p>準備ができたら、下のボタンを押してください。</p><button id="practice-begin" class="primary">練習を始める</button>';
     if(s.phase==='practice_finished')return '<h3>練習が終了しました</h3><p>ここから本番の'+s.main_turns+'ターン×３ゲームを行います。練習の結果は持ち越さず、第１ゲームは500ポイントから始まります。</p><p>準備ができたら、下のボタンを押してください。</p><button id="main-begin" class="primary">本番を始める</button>';
 
     if(s.phase==='game_summary')return finalSummary(s)+advice({...s,support_messages:s.end_support_messages||[]})+'<hr><button id="summary-next" class="primary">次へ</button>';
@@ -90,9 +120,11 @@ window.followupUI=(()=>{
     return '<details><summary>ゲーム１〜３の助言を見返す</summary>'+s.support_review.map(g=>`<details><summary>ゲーム${g.game}</summary>${g.turns.length?g.turns.map(t=>`<p><b>ターン${t.turn}</b></p>`+t.messages.map(m=>`<p>${esc(m.text)}</p>`).join('')).join(''):'<p>このゲームでは該当する助言の表示がありませんでした。</p>'}</details>`).join('')+'</details>';
   }
   function panel(s){
-    if(!s.study_id||s.study_kind==='collection'||(phases.has(s.phase)&&!['practice_ready','practice_finished','game_summary'].includes(s.phase))||s.phase==='finished')return '';
-    if(!s.settings_editable)return '<p class="caption">判断基準の変更はロック中です。仮選択後・結果確認中に変更できます。</p>';
-    return `<details id="criteria-editor"><summary>次の判断からの目標・基準を見直す</summary><p>今回表示中の支援には反映せず、次の判断から使います。</p>${s.pending_support_settings?'<p class="success">次の判断からの変更を保存済みです。</p>':''}<form id="criteria-form">${settings('edit',s.pending_support_settings||s.support_settings,true,s.fine_enabled!==false)}<button type="submit">変更を保存する</button></form></details>`;
+    if(!s.study_id||s.study_kind==='collection'||(!s.goal_editable&&!s.criteria_editable))return '';
+    const value=s.pending_support_settings||s.support_settings;
+    const goal=s.goal_editable?`<section class="goal-editor"><h4>目標はゲーム中も変更できます</h4><p class="caption">選び直したら「目標を保存する」を押してください。判断中は今回の支援から、結果表示中は次の判断から反映します。制限時間は延長されません。</p><form id="goal-form">${goalFields('goal-edit',s.support_settings,s.fine_enabled!==false)}<button type="submit">目標を保存する</button></form></section>`:'';
+    const criteriaPanel=s.criteria_editable?`<details id="criteria-editor"><summary>主・副基準を変更する（練習の前後・ゲーム間のみ）</summary><p>下の文を変更して保存すると、次の判断から使います。変更せず、そのまま始めることもできます。</p><form id="criteria-form">${criterion('edit-main',value.main)}${criterion('edit-secondary',value.secondary)}<button type="submit">判断基準を保存する</button></form></details>`:'<p class="caption">主・副基準はこのゲーム中は変更できません。練習後・各ゲーム終了後の画面で変更できます。</p>';
+    return goal+criteriaPanel+'<p id="settings-save-status" class="success" role="status" hidden></p>';
   }
   function bind(s){
     const post=async(path,data)=>{const x=await api(path,{code:auth.code,...data},auth.token);key='';if(x.state)acceptState(x.state);else await poll();};
@@ -108,7 +140,9 @@ window.followupUI=(()=>{
     }
     if($('followup-setup')){bindSettings('setup',s.phase!=='setup_primary');$('followup-setup').onsubmit=e=>{e.preventDefault();act(()=>post('/api/followup/setup',{step:s.phase==='setup_primary'?'primary':'game',answers:{settings:readSettings('setup',s.phase!=='setup_primary')}}))};}
     if($('followup-profile')){bindCriterion('profile-secondary');$('followup-profile').onsubmit=e=>{e.preventDefault();act(()=>post('/api/followup/setup',{step:'profile',answers:{secondary:readCriterion('profile-secondary'),...(s.support_revision?{}:{traits:Object.fromEntries(s.trait_candidates.map((c,i)=>[c.factor,$('trait-'+i).value]))})}}))};}
-    if($('criteria-form')){bindSettings('edit');$('criteria-form').onsubmit=e=>{e.preventDefault();act(()=>post('/api/followup/settings',{settings:readSettings('edit')}))};}
+    const saved=text=>{if($('settings-save-status')){$('settings-save-status').hidden=false;$('settings-save-status').textContent=text;}};
+    if($('goal-form')){bindGoal('goal-edit');$('goal-form').onsubmit=e=>{e.preventDefault();act(async()=>{await post('/api/followup/goal',{goal:readGoal('goal-edit')});saved('目標を保存しました。');})};}
+    if($('criteria-form')){bindCriterion('edit-main');bindCriterion('edit-secondary');$('criteria-form').onsubmit=e=>{e.preventDefault();act(async()=>{await post('/api/followup/settings',{settings:{...(s.pending_support_settings||s.support_settings),main:readCriterion('edit-main'),secondary:readCriterion('edit-secondary')}});saved('判断基準を保存しました。次の判断から使います。');})};}
     if($('survey-sent'))$('survey-sent').onchange=()=>{$('survey-confirm').disabled=!$('survey-sent').checked;};
     if($('survey-confirm'))$('survey-confirm').onclick=()=>act(()=>post('/api/followup/survey-confirm',{kind:$('survey-confirm').dataset.kind}));
     $('pause-followup').hidden=!s.study_id||!['decision','result'].includes(s.phase);

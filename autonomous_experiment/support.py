@@ -168,11 +168,20 @@ def condition(criterion,ctx):
 
 def describe(c):
     if c['key']=='なし':return '未設定'
+    action={'投資':'投資する','非投資':'投資しない','確認のみ':'その情報を確認する'}[c['action']]
     if c['key']=='投資履歴':
-        detail=f'直近{c.get("length",3)}回連続' if c.get('method')=='streak' else '累積投資率80％以上／20％以下'
-        return f'投資履歴（{detail}）が{c["trend"]}なら{c["action"]}'
-    detail=c['result'] if c['key']=='直前成否' else str(c['threshold'])+c['operator']
-    return c['key']+'が'+detail+'なら'+c['action']
+        positive=c['trend']=='投資傾向'
+        condition=(f'直近{c.get("length",3)}回の選択がすべて'+('投資' if positive else '非投資')) if c.get('method')=='streak' else ('このゲームのこれまでの投資率が'+('80％以上' if positive else '20％以下'))
+        return condition+'なら、'+action
+    if c['key']=='直前成否':return '直前の投資が'+c['result']+'したなら、'+action
+    value=f'{c["threshold"]:g}';op=c['operator']
+    if c['key']=='公開順位':
+        condition='公開時点の順位が'+value+'位'+('以下（下位側）' if op=='以上' else '以上（上位側）')
+    else:
+        lead,unit={'直前人数':('直前の投資人数が','人'),'公開首位差':('公開時点の首位との資産差が','ポイント'),
+                   '公開からの経過':('前回の公開から','ターン'),'次の公開まで':('次の公開まで残り','ターン')}[c['key']]
+        condition=lead+value+unit+op
+    return condition+'なら、'+action
 
 
 def rt_state(session,player,history,rt,settings=None):

@@ -421,17 +421,54 @@ class FollowupMixin:
             self.event(db,s,'participant_started_'+step,dict(stage=s['stage'],game=s['game']),now)
             self.start_game(db,s,now)
 
+    @staticmethod
+    def criteria_editable(s):
+        return bool(s.get('study_id') and s.get('study_kind')!='collection' and
+            (s['phase'] in ('game_setup','practice_ready','practice_finished') or
+             (s['phase'] in ('break','game_summary') and s['game']<s['games'])))
+
+    @staticmethod
+    def goal_editable(s):
+        return bool(s.get('study_id') and s.get('study_kind')!='collection' and
+            (s['phase'] in ('decision','result','paused','game_setup','practice_ready','practice_finished') or
+             (s['phase'] in ('break','game_summary') and s['game']<s['games'])))
+
     def update_support_settings(self,code,token,settings,now=None):
         now=time.time() if now is None else now
         with self.transaction(code) as (db,s):
-            p=self.player(s,token)
-            if not s.get('study_id') or s.get('study_kind')=='collection':raise ValueError('この回では基準変更を利用できません。')
-            allowed=s['phase'] in ('result','break','game_setup','game_summary','practice_ready','practice_finished') or (s['phase']=='decision' and p['id'] in s.get('tentative_choices',{}))
-            if not allowed:raise ValueError('判断中は基準の編集をロックしています。仮選択後に変更できます。')
+            self.player(s,token)
+            if not self.criteria_editable(s):raise ValueError('判断基準は練習の前後・ゲーム間に変更できます。ゲーム中は目標のみ変更できます。')
             settings=support.validate_settings(settings)
             if not s.get('fine_enabled',True) and settings['goal']=='最大罰金':raise ValueError('この回は罰金なしのため、別の目標を選んでください。')
-            s['pending_support_settings']=settings
-            self.event(db,s,'criteria_changed_for_next_turn',{'settings':s['pending_support_settings'],'game':s['game'],'turn':s['turn']},now)
+            s['support_settings']=settings
+            s.pop('pending_support_settings',None)
+            s['settings_edit_revision']='sentence-criteria-between-games-v1'
+            self.event(db,s,'criteria_changed_between_games',{'settings':settings,'stage':s['stage'],'game':s['game'],'turn':s['turn']},now)
+
+    def update_support_goal(self,code,token,goal,now=None):
+        """Change the goal without allowing an in-game criterion edit or changing RT."""
+        now=time.time() if now is None else now
+        with self.transaction(code) as (db,s):
+            p=self.player(s,token)
+            if not self.goal_editable(s):raise ValueError('この画面では目標を変更できません。')
+            if s['phase']=='decision' and now>=s['deadline']:raise ValueError('画面が更新されています。再度確認してください。')
+            if not isinstance(goal,dict) or set(goal)-{'goal','target','budget'}:raise ValueError('目標のみ変更できます。判断基準はゲーム間に変更してください。')
+            value=support.validate_settings(dict(s['support_settings'],**goal))
+            if not s.get('fine_enabled',True) and value['goal']=='最大罰金':raise ValueError('この回は罰金なしのため、別の目標を選んでください。')
+            s['support_settings']=value
+            if s.get('pending_support_settings'):
+                # Preserve a change saved by an earlier client, but never let it
+                # restore an old goal when the next decision begins.
+                s['pending_support_settings'].update({k:value[k] for k in ('goal','target','budget')})
+            s['last_seen']=now
+            s['settings_edit_revision']='sentence-criteria-between-games-v1'
+            tentative=s.get('tentative_choices',{}).get(p['id'])
+            if tentative and (s['phase']=='decision' or (s['phase']=='paused' and s.get('paused_phase')=='decision')):
+                messages,direction=self.support_for_choice(db,s,p,tentative['choice'],tentative['first_rt'])
+                tentative.update(messages=messages,rt_direction=direction)
+                s['offered_groups']=sorted(set(s.get('offered_groups',[]))|{m['group'] for m in messages})
+                self.event(db,s,'support_refreshed_for_goal',{'game':s['game'],'turn':s['turn'],'ids':[m['id'] for m in messages]},now)
+            self.event(db,s,'goal_changed',{'goal':{k:value[k] for k in ('goal','target','budget')},'stage':s['stage'],'game':s['game'],'turn':s['turn'],'phase':s['phase']},now)
 
     def followup_prepare_game(self,db,s,now):
         rng=random.Random(seed(f"{s['seed']}:{s['game']}:opponents"))
@@ -584,5 +621,5 @@ class FollowupMixin:
             timing_interrupted=s.get('timing_interrupted',False),
             trait_candidates=candidates,support_messages=tentative.get('messages',[]) if tentative else [],
             questionnaire_status=s.get('questionnaire_status','not_configured'),
-            settings_editable=s.get('study_kind')!='collection' and (s['phase'] in ('result','break','game_setup','game_summary','practice_ready','practice_finished') or bool(tentative and s['phase']=='decision')),
+            settings_editable=self.criteria_editable(s),criteria_editable=self.criteria_editable(s),goal_editable=self.goal_editable(s),
             decision_elapsed=max(0,(time.time() if now is None else now)-s['phase_started']) if s['phase']=='decision' else 0)

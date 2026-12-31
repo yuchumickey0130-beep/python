@@ -13,7 +13,7 @@ from streamlit_bridge import dispatch_message
 from runtime_config import read_support_rules,read_profile_bundle
 
 st.set_page_config(page_title='反復投資実験',layout='centered')
-APP_BUILD='support-abc-common-20261231.3'
+APP_BUILD='support-sentence-criteria-20261231.4'
 
 
 @st.cache_resource
