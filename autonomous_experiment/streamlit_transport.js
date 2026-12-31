@@ -12,7 +12,9 @@
     if(position<0)queue.push(item);else queue.splice(position,0,item);flush();
   });
   let height=0;
-  const resize=()=>{const next=Math.max(500,document.documentElement.scrollHeight);if(Math.abs(next-height)>2){height=next;send('streamlit:setFrameHeight',{height:next});}};
+  // The document element is at least as tall as the iframe viewport. Measuring
+  // it would prevent the frame from shrinking after a long setup/result page.
+  const resize=()=>{const next=Math.max(500,Math.ceil(document.body.getBoundingClientRect().height));if(Math.abs(next-height)>2){height=next;send('streamlit:setFrameHeight',{height:next});}};
   window.addEventListener('message',event=>{
     if(event.source!==parent||event.data?.type!=='streamlit:render')return;
     ready=false;const response=event.data.args?.response;

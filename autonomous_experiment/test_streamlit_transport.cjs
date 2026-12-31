@@ -1,13 +1,13 @@
 // Component protocol regression: initialization, serialized follow-up and lost-message retry.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 (async()=>{
-  let now=1000;
+  let now=1000,contentHeight=600,resizeCallback;
   const listeners={},sent=[],timeouts=new Map(),intervals=[];
   let nextTimer=0;
   const parent={postMessage:message=>sent.push(message)};
   const context={parent,crypto:{randomUUID:()=> 'test-boot'},Date:{now:()=>now},
-    document:{documentElement:{scrollHeight:600},body:{},getElementById:()=>null},
-    ResizeObserver:class{observe(){}},
+    document:{documentElement:{scrollHeight:600},body:{getBoundingClientRect:()=>({height:contentHeight})},getElementById:()=>null},
+    ResizeObserver:class{constructor(fn){resizeCallback=fn}observe(){}},
     setTimeout:fn=>{timeouts.set(++nextTimer,fn);return nextTimer},
     clearTimeout:id=>timeouts.delete(id),setInterval:fn=>intervals.push(fn)};
   context.window={addEventListener:(name,fn)=>listeners[name]=fn};
@@ -17,6 +17,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
   const requests=()=>sent.filter(x=>x.type==='streamlit:setComponentValue');
   listeners.DOMContentLoaded();
   assert.equal(sent[0].type,'streamlit:componentReady');
+  const frameHeights=()=>sent.filter(x=>x.type==='streamlit:setFrameHeight').map(x=>x.height);
+  assert.equal(frameHeights().at(-1),600);
+  contentHeight=1400;resizeCallback();assert.equal(frameHeights().at(-1),1400);
+  context.document.documentElement.scrollHeight=1400;
+  contentHeight=700;resizeCallback();assert.equal(frameHeights().at(-1),700,'frame must shrink after a long page');
   const first=context.window.experimentBridge('/api/ready',{});
   assert.equal(requests().length,0);
   render();advance();assert.equal(requests().length,1);
