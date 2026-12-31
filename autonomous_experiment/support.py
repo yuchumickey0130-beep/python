@@ -7,6 +7,48 @@ GOALS=('到達資産','１位','上位４位','最下位回避','最大罰金','
 FACTOR={'直前人数':'N','直前成否':'SF','公開順位':'R','公開首位差':'T','公開からの経過':'D','次の公開まで':'D','投資履歴':'H'}
 GROUPS={'C':'criterion','N':'number','SF':'outcome','PUBLIC':'public','TIME':'time','H':'history',
         'GOAL':'goal','RANK':'goal','BUDGET':'goal','MODEL':'model','CRITERION':'criterion','NORMAL':'criterion'}
+HEADINGS={'criterion':'🧭 判断基準','number':'👥 直前の投資人数','outcome':'📋 直前の結果',
+          'public':'📊 公開情報','time':'⏱ 判断時間','history':'📋 選択の履歴',
+          'goal':'🎯 目標','model':'💡 過去の選び方からの参考情報'}
+
+
+def prediction_state(session,player,history,distribution):
+    """Frozen choice predictions using only information available before each choice."""
+    model=session['participant_profile']['prediction']
+    x,_=features(session,player,history,distribution)
+    current=probability(model,x)
+    previous=None
+    if history:
+        last=history[-1]
+        previous=last.get('support_prediction_probability')
+        if previous is None and all(k in last for k in ('last_published_wealths','last_published_period','period')):
+            # Compatibility with earlier records: reconstruct the previous
+            # pre-choice view, never substitute the current publication.
+            old_player=dict(player,published=last['last_published_wealths'],published_turn=last['last_published_period'])
+            old_session=dict(session,turn=last['period'])
+            old_x,_=features(old_session,old_player,history[:-1],distribution)
+            previous=probability(model,old_x)
+    return dict(probability=current,previous_probability=previous,
+                change_pp=None if previous is None else 100*(current-previous))
+
+
+def model_notifications(session,prediction,choice,rules):
+    if session.get('stage')=='practice':return []
+    settings=rules.get('settings',{})
+    if session['turn']<settings.get('モデル通知の開始ターン',4):return []
+    intensity=session.get('support_intensity','B')
+    option=rules.get('intensities',{}).get(intensity)
+    if option is None:return []
+    p=prediction['probability'];ids=[]
+    # A 50% tie is not a disagreement. Tolerance only handles float rounding.
+    if option['mismatch_enabled'] and abs(p-.5)>1e-12:
+        if choice==1 and p<=option['lower']+1e-12:ids.append('MODEL_LOW')
+        if choice==0 and p>=option['upper']-1e-12:ids.append('MODEL_HIGH')
+    delta=prediction['change_pp']
+    threshold=option.get('change_threshold_pp')
+    if threshold is not None and delta is not None and abs(delta)+1e-9>=threshold:
+        ids.append('MODEL_UP' if delta>0 else 'MODEL_DOWN')
+    return ids
 
 
 def probability(model,x):
@@ -162,7 +204,7 @@ def messages(session,player,history,choice,rt,rules,distribution):
     m,z=condition(main,ctx),condition(secondary,ctx)
     known=[c for c in (main,secondary) if c['key']!='なし']
     relevant={FACTOR[c['key']] for c in known}
-    relevant.update(session.get('accepted_traits',[]))
+    if 'intensities' not in rules:relevant.update(session.get('accepted_traits',[]))
     ids=[];fields={}
     add=lambda name:ids.append(name) if name not in ids else None
     both=m is True and z is True
@@ -183,8 +225,9 @@ def messages(session,player,history,choice,rt,rules,distribution):
     if 'D' in relevant and x['D']==1:add('PUBLIC_NEXT')
     profile=session['participant_profile']
     predicted=probability(profile['prediction'],x)
-    if not practice and predicted<=constants.get('投資予測の下限',.2) and choice==1:add('MODEL_LOW')
-    if not practice and predicted>=constants.get('投資予測の上限',.8) and choice==0:add('MODEL_HIGH')
+    if 'intensities' not in rules:
+        if not practice and predicted<=constants.get('投資予測の下限',.2) and choice==1:add('MODEL_LOW')
+        if not practice and predicted>=constants.get('投資予測の上限',.8) and choice==0:add('MODEL_HIGH')
     direction,streak=rt_state(session,player,history,rt,constants)
     first=constants.get('時間のカウント開始',4)+constants.get('時間の連続回数',3)-1
     if session['turn']>=first and streak>=constants.get('時間の連続回数',3):
@@ -229,6 +272,10 @@ def messages(session,player,history,choice,rt,rules,distribution):
     consistent=matched and not any(mismatch(c,a) or (c['key']!='なし' and a is None) for c,a in [(main,m),(secondary,z)])
     if consistent:add('CRITERION_MATCH' if ids else 'NORMAL_MATCH')
     if not ids:add('NORMAL_OTHER')
+    # Model notifications supplement common support; they never choose or
+    # suppress the fallback text. A/B/C therefore share the same common text.
+    if 'intensities' in rules:
+        for name in model_notifications(session,prediction_state(session,player,history,distribution),choice,rules):add(name)
     fields.update(主基準=describe(main),副基準=describe(secondary),直前人数=x['N'],公開経過=age,
                   今回非投資=round(wealth*1.1),今回成功=round(wealth*1.16),今回失敗=round(wealth))
     texts={row['id']:row['text'] for row in rules['scenes']}
@@ -236,8 +283,9 @@ def messages(session,player,history,choice,rt,rules,distribution):
     for name in ids:
         if name not in texts:continue  # Disabled scenes are intentionally absent.
         text=texts[name]
-        if name in ('H_INVEST','H_HOLD'):text='{履歴説明}。今回も同じ理由で進めるか、別の条件も見てみるか確認できます。'
-        if name=='H_PENDING':text='{履歴説明}。設定した履歴条件との照合は保留し、ほかの情報も確認できます。'
+        if 'intensities' not in rules:
+            if name in ('H_INVEST','H_HOLD'):text='{履歴説明}。今回も同じ理由で進めるか、別の条件も見てみるか確認できます。'
+            if name=='H_PENDING':text='{履歴説明}。設定した履歴条件との照合は保留し、ほかの情報も確認できます。'
         if name in ('MODEL_LOW','MODEL_HIGH') and session.get('condition')!='normal':
             text+=' 今回は成功抽選の条件も異なるため、条件に合わせて方針を変えることもできます。'
         for key,value in fields.items():text=text.replace('{'+key+'}',str(value))

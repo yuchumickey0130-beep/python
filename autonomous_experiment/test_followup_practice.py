@@ -62,7 +62,7 @@ class FollowupPracticeTests(unittest.TestCase):
         with self.e.transaction(self.code) as (db,s):
             self.assertEqual(self.e.game_histories(db,s),{})
             self.assertTrue(all(p['streak']==0 for p in s['players']))
-        turns=16 if kind=='collection' else 11
+        turns=16 if kind=='collection' else 12
         for game in range(1,4):
             for turn in range(1,turns+1):now=self.turn('main',game,turn,now)
             self.assertEqual(self.e.view(self.code,self.token)['phase'],'game_summary')
@@ -79,7 +79,7 @@ class FollowupPracticeTests(unittest.TestCase):
         return rows
     def test_collection_no_fine_three_practice_and_48_main_judgments(self):self.complete('collection')
     def test_collection_fine_uses_only_main_investments(self):self.complete('collection',True)
-    def test_support_can_try_advice_in_practice_before_33_main_judgments(self):self.complete('support')
+    def test_support_can_try_advice_in_practice_before_36_main_judgments(self):self.complete('support')
     def test_start_api_auth_sequence_and_duplicate_requests(self):
         self.login('collection');app=ExperimentApp(self.e,'synthetic-password')
         def post(step,token=None):return dispatch_message(app,dict(id='qa',path='/api/followup/begin',token=token or self.token,data=dict(code=self.code,step=step)))

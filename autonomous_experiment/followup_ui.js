@@ -7,8 +7,8 @@ window.followupUI=(()=>{
   const options=(values,selected)=>values.map(v=>`<option value="${esc(v)}"${v===selected?' selected':''}>${esc(v)}</option>`).join('');
   const number=(id,value,min=0,max=100000)=>`<input id="${id}" type="number" min="${min}" max="${max}" value="${esc(value??'')}" style="width:100%;padding:8px;margin:6px 0 12px">`;
   const select=(id,values,value)=>`<select id="${id}">${options(values,value)}</select>`;
-  function criterion(prefix,value={key:'なし'}){
-    return `<fieldset style="border:1px solid #e6e9ef;border-radius:8px;padding:12px;margin-bottom:16px"><legend>${prefix.endsWith('main')?'主基準':'副基準'}</legend>
+  function criterion(prefix,value={key:'なし'},recommended=false){
+    return `<fieldset style="border:1px solid #e6e9ef;border-radius:8px;padding:12px;margin-bottom:16px"><legend>${prefix.endsWith('main')?'主基準':'副基準'}${recommended?'：おすすめ（変更可）':''}</legend>
       <label>判断に使う情報${select(prefix+'-key',criteria,value.key)}</label>
       <div id="${prefix}-numeric"><div class="columns"><label>基準値${number(prefix+'-threshold',value.threshold??4)}</label><label>比較${select(prefix+'-operator',['以上','以下'],value.operator||'以上')}</label></div></div>
       <div id="${prefix}-outcome"><label>直前の結果${select(prefix+'-result',['成功','失敗'],value.result||'成功')}</label></div>
@@ -56,14 +56,21 @@ window.followupUI=(()=>{
     if(s.phase==='paused')return '<h3>途中の状態を保存しています</h3><p>ここから続けることも、閉じて別の日に再開することもできます。案内リンクと参加者IDはそのまま使えます。</p><button id="resume-followup" class="primary">続きから再開する</button>';
     if(s.phase==='collection_setup')return '<h3>支援なしのデータ収集</h3><p>あなた１人とBot７体で、16ターンのゲームを３回行います。判断への助言は表示しません。各ゲームで相手を抽選し直します。判断は最大30秒、結果表示は最大30秒です。ゲーム間は自分のペースで休憩できます。途中で閉じても同じIDで続きから再開できます。</p><p>資産分布が公開される間隔は２〜５ターンです。公開時に表示される匿名のヒストグラムと自分の資産を参考にできます。他の人の個別の資産は表示しません。</p>'+condition(s)+'<form id="collection-start"><p><label><input type="checkbox" id="collection-understood">ルールと今回の罰金条件を確認しました</label></p><button id="collection-begin" class="primary" disabled>このゲームを始める</button></form>';
     if(s.phase==='setup_primary'||s.phase==='game_setup'){
-      const first=s.phase==='setup_primary';return condition(s)+`<hr><h3>${first?'最初に、ご自身の目標と主基準を選んでください':'今回の目標・基準を確認してください'}</h3><p>目標と、選ぶときに重視したい基準は別に設定できます。基準を固定しないこともできます。</p><form id="followup-setup">${settings('setup',s.pending_support_settings||s.support_settings,!first,s.fine_enabled!==false)}<button class="primary" type="submit">${first?'次へ：過去の傾向を確認する':'この設定でゲームを始める'}</button></form>`;
+      const first=s.phase==='setup_primary';return condition(s)+(first&&s.support_revision?`<p>本番は${s.main_turns}ターン×３ゲームです。ゲームごとに、過去の選び方を参考にした情報の出方が変わります。目標・判断基準の設定は３ゲームで引き継ぎます。</p>`:'')+`<hr><h3>${first?esc(s.support_intro?.INIT_MAIN||'最初に、ご自身の目標と主基準を選んでください'):'今回の目標・基準を確認してください'}</h3><p>目標と、選ぶときに重視したい基準は別に設定できます。基準を固定しないこともできます。</p><form id="followup-setup">${settings('setup',s.pending_support_settings||s.support_settings,!first,s.fine_enabled!==false)}<button class="primary" type="submit">${first?(s.support_revision?'次へ：副基準を選ぶ':'次へ：過去の傾向を確認する'):'この設定でゲームを始める'}</button></form>`;
+    }
+    if(s.phase==='setup_profile'&&s.support_revision){
+      const recommended=!!s.secondary_recommendation?.factor;
+      return `<h3>副基準を選んでください</h3><p>${esc(recommended?s.support_intro?.INIT_MODEL||'これまでの選び方を参考にした、副基準のおすすめです。変更したり、設定しないこともできます。':'今回のデータでは、主基準に加えるおすすめを絞れませんでした。ご自身で副基準を選んだり、「なし」のまま進めたりできます。')}</p><form id="followup-profile">${criterion('profile-secondary',s.support_settings.secondary,recommended)}<p>${esc(s.support_intro?.INIT_SUB||'おすすめを使う場合は、条件と行動を確認してください。別の基準や「なし」も選べます。')}</p>${recommended?'<p class="caption">おすすめは情報の種類です。表示中の数値や方針は、ご自身に合わせて設定できます。</p>':''}<button type="submit" class="primary">設定を保存して練習へ</button></form>`;
     }
     if(s.phase==='setup_profile')return `<h3>過去のデータから見られた傾向の候補</h3><p>モデルが捉えた反応の候補です。実際の判断理由や、変わらない性格を決めるものではありません。合わない説明は採用しなくて構いません。</p><form id="followup-profile">${s.trait_candidates.length?s.trait_candidates.map((c,i)=>`<div class="info"><p>${esc(c.text)}</p><label>ご自身の感覚に近いですか？${select('trait-'+i,['判断できない','合う','一部合う','合わない'],'判断できない')}</label></div>`).join(''):'<p>今回のデータだけでは、安定して説明できる個別の傾向を十分に絞れませんでした。ご自身の目標と基準をもとに支援を使えます。</p>'}<p>ほかに気になる情報があれば、副基準として追加できます。</p>${criterion('profile-secondary',s.support_settings.secondary)}<button type="submit" class="primary">${s.stage==='practice'?'設定を保存して練習へ':'この設定でゲームを始める'}</button></form>`;
     if(s.phase==='followup_games_finished')return (s.manual_game_summary?'':finalSummary(s))+(s.end_support_messages||[]).map(m=>`<p>${esc(m.text)}</p>`).join('')+'<h3>３ゲームが終了しました</h3>'+review(s)+surveyPanel(s)+(!s.external_surveys?.enabled||s.external_surveys.final_confirmed?'<p>記録を保存しました。この画面は閉じて構いません。</p>':'<p>ゲームの記録は保存済みです。上のアンケートの案内を確認してください。</p>');
     return '';
   }
   function advice(s){
-    return s.support_messages.length?'<div aria-live="polite">'+s.support_messages.map(m=>`<p data-support-id="${esc(m.id)}">${esc(m.text)}</p>`).join('')+'</div>':'';
+    const messages=s.support_messages||[];
+    if(!s.support_revision)return messages.length?'<div aria-live="polite">'+messages.map(m=>`<p data-support-id="${esc(m.id)}">${esc(m.text)}</p>`).join('')+'</div>':'';
+    const groups=new Map();for(const m of messages){if(!groups.has(m.group))groups.set(m.group,[]);groups.get(m.group).push(m);}
+    return messages.length?'<div aria-live="polite">'+[...groups].map(([group,rows])=>`<section data-support-group="${esc(group)}"><h4 style="margin:14px 0 6px">${esc(s.support_headings?.[group]||'参考情報')}</h4>${rows.map(m=>`<p data-support-id="${esc(m.id)}">${esc(m.text)}</p>`).join('')}</section>`).join('')+'</div>':'';
   }
   function surveyPanel(s){
     const f=s.external_surveys;if(!f?.enabled)return '';
@@ -83,7 +90,7 @@ window.followupUI=(()=>{
     return '<details><summary>ゲーム１〜３の助言を見返す</summary>'+s.support_review.map(g=>`<details><summary>ゲーム${g.game}</summary>${g.turns.length?g.turns.map(t=>`<p><b>ターン${t.turn}</b></p>`+t.messages.map(m=>`<p>${esc(m.text)}</p>`).join('')).join(''):'<p>このゲームでは該当する助言の表示がありませんでした。</p>'}</details>`).join('')+'</details>';
   }
   function panel(s){
-    if(!s.study_id||s.study_kind==='collection'||(phases.has(s.phase)&&!['practice_ready','practice_finished'].includes(s.phase))||s.phase==='finished')return '';
+    if(!s.study_id||s.study_kind==='collection'||(phases.has(s.phase)&&!['practice_ready','practice_finished','game_summary'].includes(s.phase))||s.phase==='finished')return '';
     if(!s.settings_editable)return '<p class="caption">判断基準の変更はロック中です。仮選択後・結果確認中に変更できます。</p>';
     return `<details id="criteria-editor"><summary>次の判断からの目標・基準を見直す</summary><p>今回表示中の支援には反映せず、次の判断から使います。</p>${s.pending_support_settings?'<p class="success">次の判断からの変更を保存済みです。</p>':''}<form id="criteria-form">${settings('edit',s.pending_support_settings||s.support_settings,true,s.fine_enabled!==false)}<button type="submit">変更を保存する</button></form></details>`;
   }
@@ -100,7 +107,7 @@ window.followupUI=(()=>{
       $('collection-start').onsubmit=e=>{e.preventDefault();if($('collection-understood').checked)act(()=>post('/api/followup/setup',{step:'collection',answers:{}}));};
     }
     if($('followup-setup')){bindSettings('setup',s.phase!=='setup_primary');$('followup-setup').onsubmit=e=>{e.preventDefault();act(()=>post('/api/followup/setup',{step:s.phase==='setup_primary'?'primary':'game',answers:{settings:readSettings('setup',s.phase!=='setup_primary')}}))};}
-    if($('followup-profile')){bindCriterion('profile-secondary');$('followup-profile').onsubmit=e=>{e.preventDefault();act(()=>post('/api/followup/setup',{step:'profile',answers:{secondary:readCriterion('profile-secondary'),traits:Object.fromEntries(s.trait_candidates.map((c,i)=>[c.factor,$('trait-'+i).value]))}}))};}
+    if($('followup-profile')){bindCriterion('profile-secondary');$('followup-profile').onsubmit=e=>{e.preventDefault();act(()=>post('/api/followup/setup',{step:'profile',answers:{secondary:readCriterion('profile-secondary'),...(s.support_revision?{}:{traits:Object.fromEntries(s.trait_candidates.map((c,i)=>[c.factor,$('trait-'+i).value]))})}}))};}
     if($('criteria-form')){bindSettings('edit');$('criteria-form').onsubmit=e=>{e.preventDefault();act(()=>post('/api/followup/settings',{settings:readSettings('edit')}))};}
     if($('survey-sent'))$('survey-sent').onchange=()=>{$('survey-confirm').disabled=!$('survey-sent').checked;};
     if($('survey-confirm'))$('survey-confirm').onclick=()=>act(()=>post('/api/followup/survey-confirm',{kind:$('survey-confirm').dataset.kind}));

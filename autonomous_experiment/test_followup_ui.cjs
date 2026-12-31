@@ -43,6 +43,18 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert(end.includes('記録を保存しました'));assert(!end.includes('form'));assert.equal(ui.panel(completed),'');
  assert.equal(elements.get('pause-followup').hidden,true);
  assert(requests.every(r=>!r.path.includes('survey')));
+ const revised={...state,support_revision:'support-abc-common-12turns-20261231',main_turns:12,support_intro:{},support_settings:{...settings,secondary:{key:'直前人数',threshold:4,operator:'以上',action:'確認のみ'}}};
+ const revisedStart=mount(revised);
+ assert(revisedStart.includes('12ターン×３ゲーム'));assert(revisedStart.includes('次へ：副基準を選ぶ'));
+ const recommendation=mount({...revised,phase:'setup_profile',secondary_recommendation:{factor:'N'},trait_candidates:[]});
+ assert(recommendation.includes('おすすめ（変更可）'));assert(!recommendation.includes('ご自身の感覚に近い'));
+ assert.equal(elements.get('profile-secondary-key').value,'直前人数');
+ await elements.get('followup-profile').onsubmit({preventDefault(){}});
+ const profileRequest=requests.findLast(r=>r.path==='/api/followup/setup'&&r.data.step==='profile');
+ assert.equal(profileRequest.data.answers.secondary.key,'直前人数');assert(!('traits' in profileRequest.data.answers));
+ const modelAdvice=ui.advice({...revised,support_messages:[{id:'MODEL_UP',group:'model',text:'共通文言'},{id:'MODEL_LOW',group:'model',text:'別の共通文言'}],support_headings:{model:'💡 過去の選び方からの参考情報'}});
+ assert.equal((modelAdvice.match(/<h4/g)||[]).length,1);assert(modelAdvice.includes('💡 過去の選び方からの参考情報'));
+ assert(ui.panel({...revised,phase:'game_summary',settings_editable:true}).includes('criteria-form'));
  const noFine=mount({...state,fine_enabled:false});
  assert(noFine.includes('今回は罰金なし'));
  assert(!noFine.includes('value="最大罰金"'));

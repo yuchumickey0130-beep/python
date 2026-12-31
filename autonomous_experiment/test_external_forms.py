@@ -28,7 +28,7 @@ class ExternalSurveyTests(unittest.TestCase):
         self.engine.save_setup(self.code,self.token,'primary' if view['phase']=='setup_primary' else 'game',dict(settings=setting),now=now)
         if view['phase']=='setup_primary':self.engine.save_setup(self.code,self.token,'profile',dict(traits={'N':'合う'},secondary={'key':'なし'}),now=now)
     def finish_game(self):
-        for _ in range(11):
+        for _ in range(12):
             v=self.engine.view(self.code,self.token,now=0);start=v['deadline']-60
             self.engine.tentative(self.code,self.token,v['game'],v['turn'],'main',1,2,now=start+2)
             self.engine.submit(self.code,self.token,v['game'],v['turn'],'main',1,5,now=start+5)
@@ -84,10 +84,10 @@ class ExternalSurveyTests(unittest.TestCase):
         self.assertEqual(v['questionnaire_status'],'external_self_reported')
         self.assertTrue(v['external_surveys']['final_confirmed'])
         rows=self.engine.records(self.engine.sessions()[0]['id'])
-        self.assertEqual(len(rows),264)
+        self.assertEqual(len(rows),288)
         self.assertTrue(all(r['condition']=='normal' and r['fine_enabled'] is False for r in rows))
         self.assertTrue(all(not any(m['id'].startswith('BUDGET_') for m in r['support_messages']) for r in rows))
-        self.assertEqual(self.engine.sessions()[0]['rows'],264)
+        self.assertEqual(self.engine.sessions()[0]['rows'],288)
     def test_only_synthetic_sessions_can_bypass_unconfigured_forms(self):
         self.enter();end=self.finish_game()
         with self.engine.transaction(self.code) as (_,s):s['is_test']=True

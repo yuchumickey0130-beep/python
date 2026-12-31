@@ -283,7 +283,7 @@ class Experiment(FollowupMixin):
                 messages,direction=self.support_for_choice(db,s,p,choice,entries[p['id']]['first_rt'])
                 entries[p['id']].update(messages=messages,rt_direction=direction)
                 s['offered_groups']=sorted(set(s.get('offered_groups',[]))|{m['group'] for m in messages})
-                if s.get('study_kind')!='collection':self.event(db,s,'support_offered',{'turn':turn,'ids':[m['id'] for m in messages]},now)
+                if s.get('study_kind')!='collection':self.event(db,s,'support_offered',{'game':game,'turn':turn,'support_intensity':s.get('support_intensity'),'ids':[m['id'] for m in messages]},now)
             self.event(db,s,'tentative_selected',{'player_id':p['id'],'choice':choice},now)
         return True
 
@@ -344,6 +344,8 @@ class Experiment(FollowupMixin):
         winners = followup_winners(investors,s['condition'],rng) if s.get('study_id') else {p['id'] for p in rng.sample(investors,min(4,len(investors)))}
         for p in players:
             c = s['choices'].get(p['id'],dict(choice=0,rt=None,received=None,source='timeout'))
+            prediction=(support.prediction_state(s,p,histories.get(p['id'],[]),self.distribution)
+                        if s.get('support_revision') and s['stage']=='main' and not p['bot'] else {})
             fresh = p['published_turn'] == s['turn']-1
             rt, baseline, n_prior, below, notice = c['rt'],None,0,None,False
             if s['stage']=='main' and not p['bot']:
@@ -383,6 +385,12 @@ class Experiment(FollowupMixin):
                 study_kind=s.get('study_kind','support' if s.get('study_id') else None),human_opponents=s.get('human_opponents'),
                 fine_enabled=s.get('fine_enabled'),is_test=s.get('is_test',False),
                 profile_version=s.get('profile_version'),support_rules_version=s.get('rules',{}).get('version'),
+                support_revision=s.get('support_revision'),support_intensity=s.get('support_intensity'),
+                support_intensity_order=s.get('support_intensity_order'),
+                support_prediction_probability=prediction.get('probability'),
+                support_previous_probability=prediction.get('previous_probability'),
+                support_prediction_change_pp=prediction.get('change_pp'),
+                support_notification_config=s.get('rules',{}).get('intensities',{}).get(s.get('support_intensity')) if not p['bot'] else None,
                 prediction_model=s.get('participant_profile',{}).get('prediction',{}).get('model') if not p['bot'] else None,
                 bot_model=(p.get('profile') or {}).get('bot_prediction',{}).get('model') if p['bot'] else None,
                 timing_interrupted=s.get('timing_interrupted',False),
@@ -636,6 +644,7 @@ class Experiment(FollowupMixin):
                                   external_surveys_enabled=s.get('external_surveys_enabled',False),
                                   survey_post_confirmed=bool(s.get('survey_acknowledgements',{}).get(f"game:{s['game']}")),
                                   questionnaire_status=s.get('questionnaire_status'),
+                                  support_revision=s.get('support_revision'),support_intensity=s.get('support_intensity'),support_intensity_order=s.get('support_intensity_order'),
                                   participant_labels=[p.get('label','') for p in s['players'] if not p['bot']])
             return result
 

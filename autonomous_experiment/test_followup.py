@@ -56,7 +56,7 @@ class FollowupTests(unittest.TestCase):
     def test_settings_are_fixed_and_profile_intro_follows_primary(self):
         code,token,_=self.start()
         view=self.engine.view(code,token,now=0)
-        self.assertEqual((view['phase'],view['main_turns']),('setup_primary',11))
+        self.assertEqual((view['phase'],view['main_turns']),('setup_primary',12))
         self.assertEqual(view['trait_candidates'],[])
         self.assertNotIn('participant_profile',view)
         self.engine.save_setup(code,token,'primary',dict(settings=settings()),now=0)
@@ -122,7 +122,7 @@ class FollowupTests(unittest.TestCase):
     def test_common_meta_has_no_models_ids_or_invitation_credentials(self):
         meta=self.engine.common_followup_meta()
         self.assertTrue(meta['enabled'])
-        self.assertEqual(meta['main_turns'],11)
+        self.assertEqual(meta['main_turns'],12)
         text=json.dumps(meta)
         for private in ['QA00','secret','profiles','invite','intercept']:self.assertNotIn(private,text)
 
@@ -174,10 +174,10 @@ class FollowupTests(unittest.TestCase):
     def test_three_games_are_persisted_without_a_questionnaire(self):
         code,token,_=self.start();self.enter_game(code,token)
         for game in [1,2,3]:
-            for _ in range(11):end=self.finish_turn(code,token)
+            for _ in range(12):end=self.finish_turn(code,token)
             view=self.engine.view(code,token,now=end)
             self.assertEqual(view['phase'],'followup_games_finished' if game==3 else 'break')
-            self.assertEqual(view['game_summary']['investment_count'],11)
+            self.assertEqual(view['game_summary']['investment_count'],12)
             if game<3:
                 self.engine.ready(code,token,now=end+2)
                 self.engine.tick(now=end+120)
@@ -189,8 +189,8 @@ class FollowupTests(unittest.TestCase):
         self.assertNotIn('survey',view)
         sid=self.engine.sessions()[0]['id']
         records=self.engine.records(sid)
-        self.assertEqual(len(records),3*11*8)
-        self.assertTrue(all(x['main_turns']==11 for x in records))
+        self.assertEqual(len(records),3*12*8)
+        self.assertTrue(all(x['main_turns']==12 for x in records))
         self.assertTrue(all(x['profile_version']=='synthetic' for x in records))
         self.assertTrue(all(x['support_rules_version']==read_support_rules()['version'] for x in records))
         self.assertEqual(len([r for r in records if not r['is_bot'] and r['period']<=3 and r['support_messages']]),0)

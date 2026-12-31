@@ -32,7 +32,7 @@ class ProtocolEntryTests(unittest.TestCase):
         b=self.e.start_protocol(support['entry_code'],'QA00',True,now=2)
         av=self.e.view(a['code'],a['token'],now=2);bv=self.e.view(b['code'],b['token'],now=2)
         self.assertEqual((av['study_kind'],av['main_turns'],av['durations']['decision'],av['decision_progression']),('collection',16,30,'single'))
-        self.assertEqual((bv['study_kind'],bv['main_turns'],bv['durations']['decision'],bv['decision_progression']),('support',11,60,'confirmed'))
+        self.assertEqual((bv['study_kind'],bv['main_turns'],bv['durations']['decision'],bv['decision_progression']),('support',12,60,'confirmed'))
         self.e.save_setup(a['code'],a['token'],'collection',{},now=2)
         self.assertTrue(self.e.submit(a['code'],a['token'],1,1,'main',1,2,now=4))
         self.assertFalse(self.e.submit(a['code'],a['token'],1,1,'main',0,3,now=5))
