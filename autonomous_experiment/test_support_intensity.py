@@ -82,6 +82,8 @@ class SavedIntensityStudyTests(unittest.TestCase):
             with self.e.transaction(again['code']) as (_,s):self.assertEqual(tuple(s['support_intensity_order']),orders[-1])
         self.assertEqual(set(orders[:6]),set(itertools.permutations('ABC')))
         self.assertEqual(orders[:6],orders[6:])
+        for block in (orders[:3],orders[3:6]):
+            for position in range(3):self.assertEqual({o[position] for o in block},set('ABC'))
         for position in range(3):
             for level in 'ABC':self.assertEqual(sum(o[position]==level for o in orders[:6]),2)
     def test_recommendation_is_once_optional_and_does_not_invent_a_threshold(self):

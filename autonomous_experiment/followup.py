@@ -305,9 +305,14 @@ class FollowupMixin:
             support_order=None
             if not collection and c.get('support_revision')==SUPPORT_REVISION:
                 if 'support_orders' not in c:
-                    support_orders=list(itertools.permutations(('A','B','C')))
-                    random.Random(c['secret']+':support-order').shuffle(support_orders)
-                    c['support_orders']=[list(x) for x in support_orders]
+                    order_rng=random.Random(c['secret']+':support-order')
+                    labels=list('ABC');order_rng.shuffle(labels)
+                    forward=[labels[i:]+labels[:i] for i in range(3)]
+                    reverse=list(reversed(labels))
+                    backward=[reverse[i:]+reverse[:i] for i in range(3)]
+                    order_rng.shuffle(forward);order_rng.shuffle(backward)
+                    blocks=[forward,backward];order_rng.shuffle(blocks)
+                    c['support_orders']=[order for block in blocks for order in block]
                 cursor=c.get('support_order_cursor',0)
                 support_order=c['support_orders'][cursor%6]
                 c['support_order_cursor']=cursor+1

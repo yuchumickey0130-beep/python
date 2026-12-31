@@ -46,7 +46,7 @@ window.followupUI=(()=>{
     if(s.phase==='practice_ready')return (s.study_kind==='collection'?'<h3>最初に操作を練習します</h3><p>あなた１人とBot７体で行います。練習の後、本番は16ターンのゲームを３回続けて行います。各ゲームで相手を抽選し直します。資産分布の公開間隔は２〜５ターンです。</p>'+condition(s):'<h3>支援の操作を練習します</h3><p>仮選択すると、主・副基準や目標に沿う助言を確認できます。選び直しや基準の変更も試せます。「この内容で確定する」を押すと結果へ進みます。</p>')+'<p>練習は３ターンです。練習の資産・選択履歴・投資回数は本番へ持ち越しません。本番は改めて500ポイントから始まります。</p><p>準備ができたら、下のボタンを押してください。</p><button id="practice-begin" class="primary">練習を始める</button>';
     if(s.phase==='practice_finished')return '<h3>練習が終了しました</h3><p>ここから本番の'+s.main_turns+'ターン×３ゲームを行います。練習の結果は持ち越さず、第１ゲームは500ポイントから始まります。</p><p>準備ができたら、下のボタンを押してください。</p><button id="main-begin" class="primary">本番を始める</button>';
 
-    if(s.phase==='game_summary')return finalSummary(s)+'<hr><button id="summary-next" class="primary">次へ</button>';
+    if(s.phase==='game_summary')return finalSummary(s)+advice({...s,support_messages:s.end_support_messages||[]})+'<hr><button id="summary-next" class="primary">次へ</button>';
     if(s.phase==='break'&&s.manual_game_summary)return surveyPanel(s)+(!s.external_surveys?.enabled||s.external_surveys.post_game_confirmed?`<h3>ゲーム${s.game+1}の準備</h3><p>準備ができたら、次のゲームを始めてください。ここで休憩することもできます。</p><button id="ready" class="primary">ゲーム${s.game+1}を始める</button>`:'');
     if(s.game>1&&['collection_setup','game_setup'].includes(s.phase)&&s.manual_game_summary)return `<h3>ゲーム${s.game}/3</h3><button id="continue-game" class="primary">ゲーム${s.game}を始める</button>`;
     if(s.phase==='break'&&s.external_surveys?.enabled){

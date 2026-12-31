@@ -13,10 +13,11 @@ from streamlit_bridge import dispatch_message
 from runtime_config import read_support_rules,read_profile_bundle
 
 st.set_page_config(page_title='反復投資実験',layout='centered')
+APP_BUILD='support-abc-common-20261231.2'
 
 
 @st.cache_resource
-def runtime(password,db_path,profile_json=None):
+def runtime(password,db_path,profile_json=None,build=None):
     engine=Experiment(db_path,profile_bundle=read_profile_bundle(profile_json),support_rules=read_support_rules())
     engine.install_support_revision()
     engine.interrupt_running_after_restart()
@@ -51,7 +52,7 @@ try:
 except FileNotFoundError:
     pass
 try:
-    service=runtime(password,db_path,profile_json)
+    service=runtime(password,db_path,profile_json,build=APP_BUILD)
 except Exception:
     st.error('記録保存先に接続できません。研究担当者にお知らせください。データベースの接続設定を確認してください。')
     st.stop()

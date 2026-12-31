@@ -55,6 +55,7 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  const modelAdvice=ui.advice({...revised,support_messages:[{id:'MODEL_UP',group:'model',text:'共通文言'},{id:'MODEL_LOW',group:'model',text:'別の共通文言'}],support_headings:{model:'💡 過去の選び方からの参考情報'}});
  assert.equal((modelAdvice.match(/<h4/g)||[]).length,1);assert(modelAdvice.includes('💡 過去の選び方からの参考情報'));
  assert(ui.panel({...revised,phase:'game_summary',settings_editable:true}).includes('criteria-form'));
+ assert(ui.render({...revised,phase:'game_summary',end_support_messages:[{id:'BUDGET_FINAL_OK',group:'goal',text:'確定した予算結果'}]}).includes('確定した予算結果'));
  const noFine=mount({...state,fine_enabled:false});
  assert(noFine.includes('今回は罰金なし'));
  assert(!noFine.includes('value="最大罰金"'));
