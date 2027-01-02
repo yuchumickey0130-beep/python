@@ -14,7 +14,7 @@ from streamlit_bridge import dispatch_message
 from runtime_config import read_support_rules,read_profile_bundle
 
 st.set_page_config(page_title='反復投資実験',layout='centered')
-APP_BUILD='support-sentence-criteria-20261231.5'
+APP_BUILD='support-guides-surveys-20270102.1'
 
 
 @st.cache_resource

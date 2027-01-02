@@ -1,4 +1,10 @@
 {
-  "post_game": {"url": "", "participant_field": "", "game_field": "", "session_field": ""},
-  "final": {"url": "", "participant_field": "", "session_field": ""}
+  "post_game": {
+    "games": {
+      "1": {"url": "https://docs.google.com/forms/d/e/1FAIpQLSc0PvzWx-zuUt3pf54__VV0rbKW6g1Z_fP5jB-vBOQAVAVS6g/viewform", "participant_field": "entry.1702150746", "game_field": "entry.1732295985", "session_field": "entry.1459979700", "guide": "はじめ", "quality_target": 2, "quality_after_ratings": 4},
+      "2": {"url": "https://docs.google.com/forms/d/e/1FAIpQLSeT0j72Tku1FDJrAPNUhX3ffOm84sDW6RzQu3RQ0A33pWxr5A/viewform", "participant_field": "entry.1702150746", "game_field": "entry.1732295985", "session_field": "entry.1459979700", "guide": "まなか", "quality_target": 5, "quality_after_ratings": 8},
+      "3": {"url": "https://docs.google.com/forms/d/e/1FAIpQLSdv_Ch82lyc-ep7NhyIAxix0ju-ytK63luTZDrFqmobM0q9oA/viewform", "participant_field": "entry.1702150746", "game_field": "entry.1732295985", "session_field": "entry.1459979700", "guide": "しゅう", "quality_target": 3, "quality_after_ratings": 12}
+    }
+  },
+  "final": {"url": "https://docs.google.com/forms/d/e/1FAIpQLSfD_lQqXJp5a4237eD8IMtVHMpMP9pznFkYBegxkP6bKERPgA/viewform", "participant_field": "entry.636353170", "session_field": "entry.635490905"}
 }

@@ -14,6 +14,7 @@ from pathlib import Path
 from storage import Postgres,is_postgres
 from followup import FollowupMixin,winners as followup_winners
 import support
+import support_identity
 from external_forms import load_config as load_external_forms
 
 TIMING_PROFILES = {
@@ -386,6 +387,9 @@ class Experiment(FollowupMixin):
                 fine_enabled=s.get('fine_enabled'),is_test=s.get('is_test',False),
                 profile_version=s.get('profile_version'),support_rules_version=s.get('rules',{}).get('version'),
                 support_revision=s.get('support_revision'),support_intensity=s.get('support_intensity'),
+                support_guide=(support_identity.identity(s) or {}).get('name') if s['stage']=='main' else None,
+                support_condition_name=support_identity.CONDITION_NAMES.get(s.get('support_intensity')),
+                support_guide_revision=s.get('support_guide_revision'),
                 support_intensity_order=s.get('support_intensity_order'),
                 support_prediction_probability=prediction.get('probability'),
                 support_previous_probability=prediction.get('previous_probability'),
@@ -645,6 +649,8 @@ class Experiment(FollowupMixin):
                                   survey_post_confirmed=bool(s.get('survey_acknowledgements',{}).get(f"game:{s['game']}")),
                                   questionnaire_status=s.get('questionnaire_status'),
                                   support_revision=s.get('support_revision'),support_intensity=s.get('support_intensity'),support_intensity_order=s.get('support_intensity_order'),
+                                  support_guide=(support_identity.identity(s) or {}).get('name'),
+                                  support_condition_name=support_identity.CONDITION_NAMES.get(s.get('support_intensity')),
                                   participant_labels=[p.get('label','') for p in s['players'] if not p['bot']])
             return result
 

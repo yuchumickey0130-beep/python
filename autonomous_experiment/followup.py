@@ -11,6 +11,7 @@ import time
 from contextlib import contextmanager
 from urllib.parse import urlencode
 import support
+import support_identity
 from external_forms import prefilled_link
 
 CONDITIONS=('bot_advantage','normal','human_advantage')
@@ -338,7 +339,8 @@ class FollowupMixin:
                 support_settings=dict(goal='固定しない',target=0,budget=0,main={'key':'なし'},secondary={'key':'なし'}))
             if support_order:
                 s.update(support_revision=SUPPORT_REVISION,support_intensity_order=list(support_order),
-                         support_intensity=support_order[0],protocol_version=c['version'])
+                         support_intensity=support_order[0],protocol_version=c['version'],
+                         support_guide_names=list(support_identity.GUIDE_NAMES),support_guide_revision=support_identity.REVISION)
             p=self.new_player(1,token=token);p['label']=label.strip();s['players'].append(p)
             db.execute('INSERT INTO sessions(id,code,state) VALUES(?,?,?)',(s['id'],s['code'],json.dumps(s,ensure_ascii=False)))
             db.execute('INSERT INTO followup_enrolments(study_id,person_id,session_id,created) VALUES(?,?,?,?)',(study_id,person,s['id'],now))
@@ -481,7 +483,8 @@ class FollowupMixin:
         if s.get('support_intensity_order'):
             s['support_intensity']=s['support_intensity_order'][0 if s['stage']=='practice' else s['game']-1]
         s['last_seen']=now;s['timing_interrupted']=False
-        self.event(db,s,'followup_practice_started' if s['stage']=='practice' else 'followup_game_started',dict(condition=s['condition'],support_intensity=s.get('support_intensity'),opponents=[p['id'] for p in selected],fixed_bot=1),now)
+        guide=support_identity.research_identity(s) if s['stage']=='main' else {}
+        self.event(db,s,'followup_practice_started' if s['stage']=='practice' else 'followup_game_started',dict(condition=s['condition'],support_intensity=s.get('support_intensity'),opponents=[p['id'] for p in selected],fixed_bot=1,**{k:v for k,v in guide.items() if k!='support_intensity'}),now)
 
     def followup_bot_choice(self,db,s,p,history=None):
         if p.get('always_invest'):return 1,1.
@@ -538,20 +541,21 @@ class FollowupMixin:
             post_game_confirmed=bool(ack.get(f"game:{s['game']}")),final_confirmed=bool(ack.get('final')),
             test_bypass=s.get('is_test',False))
 
-    def acknowledge_external_survey(self,code,token,kind,now=None):
+    def acknowledge_external_survey(self,code,token,kind,now=None,bypass=False):
         now=time.time() if now is None else now
         with self.transaction(code) as (db,s):
             p=self.player(s,token)
             if not s.get('external_surveys_enabled') or s['phase'] not in ('break','followup_games_finished'):
                 raise ValueError('現在はアンケートの送信確認の段階ではありません。')
             if kind not in ('post_game','final'):raise ValueError('アンケートの種類を確認してください。')
+            if bypass and not s.get('is_test'):raise ValueError('本番ではアンケートを省略できません。')
             info=self.external_survey_state(s,p)
             if kind=='final' and (s['phase']!='followup_games_finished' or not info['post_game_confirmed']):
                 raise ValueError('ゲーム後アンケートの送信確認を先に行ってください。')
             if not info[kind+'_url'] and not s.get('is_test'):
                 raise ValueError('フォーム準備中です。公開されるまでお待ちください。')
             key=f"game:{s['game']}" if kind=='post_game' else 'final'
-            status='self_reported' if info[kind+'_url'] else 'test_bypass'
+            status='test_bypass' if bypass or not info[kind+'_url'] else 'self_reported'
             if key not in s.setdefault('survey_acknowledgements',{}):
                 s['survey_acknowledgements'][key]=dict(at=now,status=status)
                 self.event(db,s,'external_survey_confirmation',dict(kind=kind,game=s['game'],status=status),now)
@@ -562,7 +566,7 @@ class FollowupMixin:
             human=next(p for p in s['players'] if not p['bot'])
             records=[json.loads(r[0]) for r in db.execute('SELECT record FROM logs WHERE session_id=? AND stage=? AND game=? AND player_id=? ORDER BY turn',
                 (s['id'],'main',s['game'],human['id']))]
-            s.setdefault('support_review',[]).append(dict(game=s['game'],turns=[dict(turn=r['period'],messages=r.get('support_messages',[])) for r in records if r.get('support_messages')]))
+            s.setdefault('support_review',[]).append(dict(game=s['game'],guide=support_identity.identity(s),turns=[dict(turn=r['period'],messages=r.get('support_messages',[])) for r in records if r.get('support_messages')]))
         s.update(phase='followup_games_finished' if s['game']==s['games'] else 'break',
                  deadline=None if s.get('manual_game_summary') or s['game']==s['games'] else now+s['durations']['rest'],game_ended_at=now)
         for p in s['players']:p['ready']=p['bot']
@@ -611,6 +615,9 @@ class FollowupMixin:
                 candidates.append(dict(factor=c['factor'],text='過去のモデルでは、'+pair[0 if c['direction']>0 else 1]+'が候補として見られました。'))
         return dict(study_id=s['study_id'],entry_code=s.get('entry_code'),study_kind=s.get('study_kind','support'),is_test=s.get('is_test',False),fine_enabled=s.get('fine_enabled',True),
             support_revision=s.get('support_revision'),support_intro=s.get('rules',{}).get('intro',{}),
+            support_guide=support_identity.identity(s) if s.get('stage')!='practice' else None,
+            support_guides=[support_identity.identity(s,g) for g in range(1,4)] if s.get('support_revision') and s.get('study_kind')!='collection' else [],
+            next_support_guide=support_identity.identity(s,s['game']+1) if s['phase']=='break' else support_identity.identity(s,1) if s['phase']=='practice_finished' else None,
             secondary_recommendation=s.get('secondary_recommendation') if s['phase']=='setup_profile' else None,
             support_headings=dict(support.HEADINGS,**s.get('rules',{}).get('headings',{})),
             external_surveys=self.external_survey_state(s,p),support_review=s.get('support_review',[]) if s['phase']=='followup_games_finished' else [],

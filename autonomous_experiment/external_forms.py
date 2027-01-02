@@ -11,6 +11,9 @@ def load_config():
 
 def prefilled_link(config,kind,participant,game,session):
     form=config.get(kind,{})
+    variants=form.get('games')
+    if variants is not None:
+        form=variants.get(str(game),{})
     url=form.get('url','')
     if not url:return None
     parsed=urlsplit(url)
@@ -18,7 +21,7 @@ def prefilled_link(config,kind,participant,game,session):
         parsed.password or parsed.port not in (None,443) or not parsed.path.startswith('/forms/') or
         not parsed.path.endswith('/viewform')):
         return None
-    required=['participant_field']+(['game_field'] if kind=='post_game' else [])
+    required=['participant_field','session_field']+(['game_field'] if kind=='post_game' else [])
     if any(not re.fullmatch(r'entry\.\d+',form.get(key,'')) for key in required):return None
     fields={'participant_field':participant,'game_field':str(game),'session_field':session}
     values=dict(parse_qsl(parsed.query,keep_blank_values=True));values['usp']='pp_url'

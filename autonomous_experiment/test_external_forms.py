@@ -3,7 +3,7 @@ import json,tempfile,unittest
 from pathlib import Path
 from urllib.parse import parse_qs,urlsplit
 from engine import Experiment,hypothetical_settlement
-from external_forms import prefilled_link
+from external_forms import prefilled_link,load_config
 from runtime_config import read_support_rules
 from test_followup import bundle
 
@@ -93,6 +93,49 @@ class ExternalSurveyTests(unittest.TestCase):
         with self.engine.transaction(self.code) as (_,s):s['is_test']=True
         self.engine.acknowledge_external_survey(self.code,self.token,'post_game',now=end+1)
         self.engine.ready(self.code,self.token,now=end+120)
+        with self.engine.transaction(self.code) as (_,s):self.assertEqual(s['survey_acknowledgements']['game:1']['status'],'test_bypass')
+
+    def test_game_specific_forms_keep_identifiers_separate_from_evaluation_answers(self):
+        config=load_config();seen=set()
+        for game in (1,2,3):
+            url=prefilled_link(config,'post_game','QA-ID',game,'QA-SESSION')
+            fields=parse_qs(urlsplit(url).query)
+            expected=config['post_game']['games'][str(game)]
+            self.assertEqual(fields,{expected['participant_field']:['QA-ID'],expected['game_field']:[str(game)],expected['session_field']:['QA-SESSION'],'usp':['pp_url']})
+            seen.add(urlsplit(url).path)
+        self.assertEqual(len(seen),3)
+        self.assertIsNone(prefilled_link(config,'post_game','QA',4,'QA'))
+        missing=forms();missing['post_game']['session_field']=''
+        self.assertIsNone(prefilled_link(missing,'post_game','QA',1,'QA'))
+
+    def test_guides_follow_experience_order_and_conditions_survive_restart(self):
+        self.engine.external_forms=load_config();self.enter()
+        before=self.engine.sessions()[0]['support_intensity_order']
+        for game,name in enumerate(('はじめ','まなか','しゅう'),1):
+            v=self.engine.view(self.code,self.token,now=0)
+            self.assertEqual(v['support_guide'],dict(name=name,game=game))
+            self.assertNotIn('support_condition_name',v)
+            end=self.finish_game();v=self.engine.view(self.code,self.token,now=end)
+            query=parse_qs(urlsplit(v['external_surveys']['post_game_url']).query)
+            self.assertEqual(query['entry.1732295985'],[str(game)])
+            self.assertEqual(query['entry.1459979700'],[self.code])
+            reopened=Experiment(self.path,external_forms=load_config())
+            self.assertEqual(reopened.sessions()[0]['support_intensity_order'],before)
+            self.assertEqual(reopened.view(self.code,self.token,now=end)['support_guide']['name'],name)
+            self.engine.acknowledge_external_survey(self.code,self.token,'post_game',now=end+1)
+            if game<3:self.engine.ready(self.code,self.token,now=end+2)
+        final=self.engine.view(self.code,self.token,now=end+3)
+        self.assertEqual([g['guide']['name'] for g in final['support_review']],['はじめ','まなか','しゅう'])
+        self.assertTrue(final['external_surveys']['final_url'])
+        human=[r for r in self.engine.records(self.engine.sessions()[0]['id']) if not r['is_bot']]
+        self.assertEqual({r['support_guide'] for r in human},{'はじめ','まなか','しゅう'})
+        self.assertEqual(len({r['support_condition_name'] for r in human}),3)
+
+    def test_configured_form_test_bypass_is_explicit_and_never_allowed_for_production(self):
+        self.engine.external_forms=forms();self.enter();end=self.finish_game()
+        with self.assertRaises(ValueError):self.engine.acknowledge_external_survey(self.code,self.token,'post_game',now=end+1,bypass=True)
+        with self.engine.transaction(self.code) as (_,s):s['is_test']=True
+        self.engine.acknowledge_external_survey(self.code,self.token,'post_game',now=end+2,bypass=True)
         with self.engine.transaction(self.code) as (_,s):self.assertEqual(s['survey_acknowledgements']['game:1']['status'],'test_bypass')
 
 
