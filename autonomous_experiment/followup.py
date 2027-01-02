@@ -58,6 +58,45 @@ def winners(investors,condition,rng):
 
 
 class FollowupMixin:
+    def install_support_content_revision(self,now=None):
+        """Refresh future common advice without changing any trial's protocol or logs."""
+        latest=self.support_rules or {}
+        if not latest.get('scenes'):return 0
+        now=time.time() if now is None else now
+        prefixes=('C_','GOAL_','RANK_','BUDGET_')
+        common=[copy.deepcopy(r) for r in latest['scenes'] if r['id'].startswith(prefixes)]
+        changed=0
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            rows=db.execute('SELECT code,state FROM sessions'+(' FOR UPDATE' if self.database_url else '')).fetchall()
+            for row in rows:
+                s=json.loads(row['state'])
+                if not s.get('study_id') or s.get('study_kind')=='collection' or s['phase'] in ('aborted','finished','followup_games_finished'):continue
+                old=s.get('rules',{})
+                old_common=[r for r in old.get('scenes',[]) if r['id'].startswith(prefixes)]
+                if ({r['id']:r for r in old_common}=={r['id']:r for r in common} and
+                    old.get('intro',{}).get('GAME_GOAL')==latest.get('intro',{}).get('GAME_GOAL')):continue
+                previous=old.get('version')
+                s['support_protocol_rules_version']=s.get('support_protocol_rules_version') or previous or 'legacy-support'
+                revised=copy.deepcopy(old)
+                revised['scenes']=[r for r in revised.get('scenes',[]) if not r['id'].startswith(prefixes)]+copy.deepcopy(common)
+                revised.setdefault('intro',{})['GAME_GOAL']=latest.get('intro',{}).get('GAME_GOAL','')
+                revised.update(content_revision=latest['version'],version=s['support_protocol_rules_version']+'+content-'+latest['version'].removeprefix('rulebook-'))
+                s['rules']=revised
+                for p in s['players']:
+                    if p['bot']:continue
+                    tentative=s.get('tentative_choices',{}).get(p['id'])
+                    if tentative and (s['phase']=='decision' or (s['phase']=='paused' and s.get('paused_phase')=='decision')):
+                        messages,direction=self.support_for_choice(db,s,p,tentative['choice'],tentative['first_rt'])
+                        tentative.update(messages=messages,rt_direction=direction)
+                        s['offered_groups']=sorted(set(s.get('offered_groups',[]))|{m['group'] for m in messages})
+                self.event(db,s,'support_content_updated',dict(previous_version=previous,version=revised['version'],
+                    content_source=latest['version'],stage=s['stage'],game=s['game'],turn=s['turn'],phase=s['phase'],
+                    past_records_unchanged=True,protocol_unchanged=True,previous_common_scenes=old_common),now)
+                db.execute('UPDATE sessions SET state=? WHERE code=?',(json.dumps(s,ensure_ascii=False),s['code']))
+                changed+=1
+        return changed
+
     def install_support_revision(self,now=None):
         """Update future enrolments only; existing sessions keep their frozen protocol."""
         rules=self.support_rules or {}

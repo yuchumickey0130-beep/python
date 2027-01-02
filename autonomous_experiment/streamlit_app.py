@@ -14,7 +14,7 @@ from streamlit_bridge import dispatch_message
 from runtime_config import read_support_rules,read_profile_bundle
 
 st.set_page_config(page_title='反復投資実験',layout='centered')
-APP_BUILD='conditional-facts-and-goal-progress-20270102.3'
+APP_BUILD='persistent-goal-and-confirmation-support-20270102.4'
 
 
 @st.cache_resource
@@ -22,6 +22,7 @@ def runtime(password,db_path,profile_json=None,build=None):
     engine=Experiment(db_path,profile_bundle=read_profile_bundle(profile_json),support_rules=read_support_rules())
     engine.install_support_revision()
     engine.interrupt_running_after_restart()
+    engine.install_support_content_revision()
     app=ExperimentApp(engine,password,require_durable_followup=True)
     # Cloud has no host speaker. Do not request event-reading privileges for cues.
     stop=threading.Event();worker=start_scheduler(engine,stop,enable_chimes=False)

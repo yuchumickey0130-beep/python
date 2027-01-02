@@ -278,12 +278,24 @@ def messages(session,player,history,choice,rt,rules,distribution):
         elif hold_success<target:add('GOAL_NEED')
         else:add('GOAL_OPTIONS')
         fields.update(目標額=round(target),非投資到達=round(hold))
-    if goal in ('１位','上位４位','最下位回避') and bounds['rank'] is not None:
+    if goal in ('１位','上位４位','最下位回避'):
+        goal_name={'１位':'１位になる','上位４位':'上位４位に入る','最下位回避':'最下位を避ける'}[goal]
         rank_fact=criterion_fact({'key':'公開順位'},ctx,player)
         gap_fact=criterion_fact({'key':'公開首位差'},ctx,player)
         prefix=f"ターン{player['published_turn']}終了時の公開情報では、"
         fields['順位目標の事実']=rank_fact+(gap_fact[len(prefix):] if gap_fact.startswith(prefix) else gap_fact)
-        add('RANK_INFO')
+        fields.update(順位目標の名前=goal_name,
+            順位目標の判定内容={'１位':'１位になっている','上位４位':'上位４位に入っている','最下位回避':'最下位を避けられている'}[goal],
+            順位目標の達成状況={'１位':'１位です','上位４位':'上位４位に入っています','最下位回避':'最下位を避けられています'}[goal],
+            順位目標の未達状況={'１位':'目標の１位にはまだ届いていません','上位４位':'まだ上位４位には入っていません','最下位回避':'最も資産が少ない位置にいます'}[goal])
+        if bounds['rank'] is None:add('RANK_WAIT')
+        else:
+            tied=bounds['rank']==(1,8) and bounds['gap']==(0,0)
+            if goal=='最下位回避':inside=None if tied or bounds['bottom'] is None else not bounds['bottom']
+            else:
+                low,high=(1,1) if tied else bounds['rank'];threshold=1 if goal=='１位' else 4
+                inside=True if high<=threshold else False if low>threshold else None
+            add('RANK_REACHED' if inside is True else 'RANK_BELOW' if inside is False else 'RANK_UNCERTAIN')
     if goal=='最大罰金' and session.get('fine_enabled',True):
         n=sum(r['executed_choice']==1 for r in history);k=n+choice;budget=setting['budget']
         before=80*n;after=80*k

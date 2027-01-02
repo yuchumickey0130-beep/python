@@ -9,7 +9,7 @@ class FocusedSupportTests(unittest.TestCase):
     def setUp(self):
         self.rules=read_support_rules()
         self.s=dict(stage='main',turn=2,main_turns=12,support_intensity='C',condition='normal',participant_profile=dict(ct_median=5,prediction=dict(intercept=-4,beta={})),
-                    support_settings=dict(goal='１位',target=0,budget=0,main=dict(key='直前人数',threshold=6,operator='以上',action='投資'),secondary=dict(key='公開順位',threshold=7,operator='以上',action='非投資')))
+                    support_settings=dict(goal='固定しない',target=0,budget=0,main=dict(key='直前人数',threshold=6,operator='以上',action='投資'),secondary=dict(key='公開順位',threshold=7,operator='以上',action='非投資')))
         self.p=dict(number=1,wealth=500,published=None,published_turn=None,schedule=[1,4,8,10,11])
         self.history=[dict(period=1,executed_choice=1,result='Success',num_invested=6,response_time=10,fresh_public_before=False)]
     def messages(self,choice=1):return support.messages(self.s,self.p,self.history,choice,10,self.rules,Experiment.distribution)[0]
@@ -25,6 +25,7 @@ class FocusedSupportTests(unittest.TestCase):
         rows=self.messages(0);self.assertEqual([r['id'] for r in rows],['C_MAIN']);self.assertIn('6人',rows[0]['text'])
     def test_unknown_first_turn_has_no_filler_or_separate_fact_card(self):
         self.s['turn']=1;self.history=[]
+        self.s['support_settings']['goal']='固定しない'
         self.assertEqual(self.messages(),[])
     def test_first_three_turns_allow_goal_or_criterion_support_but_no_model_notifications(self):
         for stage in ('main','practice'):
@@ -89,16 +90,57 @@ class FocusedSupportTests(unittest.TestCase):
         for goal in ('１位','上位４位','最下位回避'):
             self.s['support_settings']['goal']=goal
             rows=self.messages()
-            self.assertEqual([r['id'] for r in rows],['RANK_INFO'])
+            self.assertEqual([r['id'] for r in rows],['RANK_BELOW'])
             self.assertIn('ターン1終了時',rows[0]['text']);self.assertIn('順位は8位',rows[0]['text'])
             self.assertIn('65〜70ポイント',rows[0]['text'])
             for phrase in ('目標の範囲','非投資なら','投資成功なら','失敗なら'):self.assertNotIn(phrase,rows[0]['text'])
 
     def test_equal_published_wealth_is_reported_as_a_tie(self):
-        self.s['support_settings'].update(main={'key':'なし'},secondary={'key':'なし'})
+        self.s['support_settings'].update(goal='１位',main={'key':'なし'},secondary={'key':'なし'})
         self.p.update(published=[500]*8,published_turn=1)
         rows=self.messages()
         self.assertIn('同率１位',rows[0]['text']);self.assertNotIn('1〜8',rows[0]['text'])
+
+    def test_every_check_criterion_in_either_role_reports_each_matching_observation(self):
+        cases=[dict(key='直前人数',threshold=6,operator='以上'),
+               dict(key='直前成否',result='失敗'),
+               dict(key='公開順位',threshold=7,operator='以上'),
+               dict(key='公開首位差',threshold=60,operator='以上'),
+               dict(key='公開からの経過',threshold=0,operator='以上'),
+               dict(key='次の公開まで',threshold=2,operator='以下'),
+               dict(key='投資履歴',method='rate',trend='投資傾向',length=1),
+               dict(key='投資履歴',method='streak',trend='投資傾向',length=1)]
+        self.s.update(support_intensity='A');self.history[-1]['result']='Failure'
+        self.p.update(published=[500,510,520,530,540,550,560,570],published_turn=1)
+        for role,suffix in [('main','MAIN'),('secondary','SUB')]:
+            for c in cases:
+                self.s['support_settings'].update(goal='固定しない',main={'key':'なし'},secondary={'key':'なし'})
+                self.s['support_settings'][role]=dict(c,action='確認のみ')
+                for choice in (0,1):
+                    with self.subTest(role=role,key=c['key'],choice=choice):
+                        rows=self.messages(choice)
+                        self.assertEqual([r['id'] for r in rows],['C_'+suffix+'_INFO'])
+                        self.assertTrue(rows[0]['text'])
+                        self.assertNotIn('確認して',rows[0]['text'])
+                        if c['key']=='直前成否':self.assertEqual(rows[0]['text'],'直前の投資は失敗でした。')
+
+    def test_a_selected_goal_is_always_mentioned_after_a_choice_in_each_turn(self):
+        self.s.update(support_intensity='A');self.s['support_settings'].update(main={'key':'なし'},secondary={'key':'なし'},target=600,budget=600)
+        for goal in ('１位','上位４位','最下位回避','到達資産','最大罰金'):
+            self.s['support_settings']['goal']=goal
+            for turn in range(1,13):
+                self.s['turn']=turn
+                self.p.update(published=None if turn==1 else [500,510,520,530,540,550,560,570],published_turn=None if turn==1 else 1)
+                with self.subTest(goal=goal,turn=turn):self.assertTrue(any(r['group']=='goal' for r in self.messages()))
+
+    def test_rank_goal_says_reached_below_or_waiting_without_disappearing(self):
+        self.s['support_settings'].update(goal='１位',main={'key':'なし'},secondary={'key':'なし'})
+        self.assertEqual([r['id'] for r in self.messages()],['RANK_WAIT'])
+        self.p.update(published=[580,500,510,520,530,540,550,560],published_turn=1)
+        self.assertIn('この調子',self.messages()[0]['text'])
+        self.assertEqual(self.messages()[0]['id'],'RANK_REACHED')
+        self.p.update(published=[500,510,520,530,540,550,560,570],published_turn=1)
+        self.assertIn('まだ届いていません',self.messages()[0]['text'])
 
 
 if __name__=='__main__':unittest.main()
