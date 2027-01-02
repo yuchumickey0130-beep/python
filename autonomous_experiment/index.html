@@ -34,7 +34,7 @@ $('reenter-followup').onclick=clearParticipant;
 function askStop(description,action){stopAction=action;$('stop-description').textContent=description;$('stop-dialog').showModal()}
 $('cancel-stop').onclick=()=>{$('stop-dialog').close();stopAction=null};
 $('confirm-stop').onclick=()=>act(async()=>{const action=stopAction;$('confirm-stop').disabled=true;try{if(action)await action();$('stop-dialog').close();stopAction=null}finally{$('confirm-stop').disabled=false}});
-function participantStop(credentials,returnToEntry=false){askStop('この参加コードの実験回を、他の参加者も含めて中止します。',async()=>{await api('/api/stop',{code:credentials.code},credentials.token);if(returnToEntry)clearParticipant();else{key='';await poll()}})}
+function participantStop(credentials,returnToEntry=false){const individual=!!credentials.study_id||(!returnToEntry&&state?.mode==='bot');askStop(individual?'あなたの今回の実施だけを中止します。同じ参加コードを使う、ほかの参加者の実施には影響しません。':'この実験回を、参加者全員分中止します。',async()=>{await api('/api/stop',{code:credentials.code},credentials.token);if(returnToEntry)clearParticipant();else{key='';await poll()}})}
 $('stop-saved').onclick=()=>{if(savedAuth)participantStop(savedAuth,true)};
 $('stop-participant').onclick=()=>{if(auth)participantStop(auth)};
 let resetCredentials=null;

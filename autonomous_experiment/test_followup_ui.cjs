@@ -162,5 +162,9 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert(requests.some(r=>r.path==='/api/followup/survey-confirm'&&r.data.bypass===true));
  const comparison=ui.render({...named,phase:'followup_games_finished',support_review:guides.map(g=>({game:g.game,guide:g,turns:[]})),external_surveys:{enabled:true,post_game_confirmed:true,final_confirmed:false}});
  for(const g of guides)assert(comparison.includes(g.name+'（'+g.game+'ゲーム目）'));
+ const beforeThirdSurvey=ui.render({...named,game:3,phase:'followup_games_finished',support_review:guides.map(g=>({game:g.game,guide:g,turns:[]})),external_surveys:{enabled:true,post_game_confirmed:false,final_confirmed:false}});
+ assert(!beforeThirdSurvey.includes('３ゲームの支援を振り返る'));
+ assert(!beforeThirdSurvey.includes('３ゲームの最終比較アンケート'));
+ assert(ui.panel({...active,phase:'break',game:1,goal_editable:true}).includes('次に使う目標を変更できます'));
  console.log('Study UI: settings, ordered guides, review, external survey gates and explicit synthetic bypass verified.');
 })().catch(e=>{console.error(e);process.exitCode=1});

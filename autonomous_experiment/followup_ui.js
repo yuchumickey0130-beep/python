@@ -131,7 +131,7 @@ window.followupUI=(()=>{
     return `<section class="info"><h3>${esc(heading)}</h3><p>１ゲームと直後のアンケート送信までは、なるべく同じ日に行ってください。</p>${action}${skip}<p class="caption">ここで保存するのは本人による送信確認です。回答内容はGoogleフォームへ保存されます。</p></section>`;
   }
   function review(s){
-    if(!s.support_review?.length)return '';
+    if(!s.support_review?.length||(s.external_surveys?.enabled&&!s.external_surveys.post_game_confirmed))return '';
     return '<section><h3>３ゲームの支援を振り返る</h3><p>支援モデル名は体験した順番です。名前を開くと、このゲーム中に表示された助言を確認できます。</p>'+s.support_review.map(g=>{const name=g.guide?.name||guide(s,g.game)?.name;return `<details><summary>${name?esc(name)+'（'+g.game+'ゲーム目）':'ゲーム'+g.game}</summary>${g.turns.length?g.turns.map(t=>`<p><b>ターン${t.turn}</b></p>`+t.messages.map(m=>`<p>${esc(m.text)}</p>`).join('')).join(''):'<p>このゲームでは該当する助言の表示がありませんでした。</p>'}</details>`;}).join('')+'</section>';
   }
   function panel(s){
@@ -139,7 +139,10 @@ window.followupUI=(()=>{
     const value=s.pending_support_settings||s.support_settings;
     const boundary=s.phase==='practice_finished'||s.phase==='game_setup'||(s.phase==='break'&&s.game<3);
     const invitation=boundary?`<p class="goal-invitation">${esc(s.support_intro?.GAME_GOAL||'いろいろな目標で支援を試せるよう、ゲームごとに目標を変えてみませんか？ 変更は任意です。同じ目標を続けても構いません。')}</p>`:'';
-    const goal=s.goal_editable?`<section class="goal-editor"><h4>目標はゲーム中も変更できます</h4>${invitation}<p class="caption">選び直したら「目標を保存する」を押してください。判断中は今回の支援から、結果表示中は次の判断から反映します。制限時間は延長されません。</p><form id="goal-form">${goalFields('goal-edit',s.support_settings,s.fine_enabled!==false,s.asset_targets)}<button type="submit">目標を保存する</button></form></section>`:'';
+    const beforeGame=['practice_ready','practice_finished','game_setup','game_summary','break'].includes(s.phase);
+    const goalTitle=beforeGame?'次に使う目標を変更できます':'目標はゲーム中も変更できます';
+    const goalHelp=beforeGame?'選び直したら「目標を保存する」を押してください。次の判断から使います。変更せずに続けることもできます。':'選び直したら「目標を保存する」を押してください。判断中は今回の支援から、結果表示中は次の判断から反映します。制限時間は延長されません。';
+    const goal=s.goal_editable?`<section class="goal-editor"><h4>${goalTitle}</h4>${invitation}<p class="caption">${goalHelp}</p><form id="goal-form">${goalFields('goal-edit',s.support_settings,s.fine_enabled!==false,s.asset_targets)}<button type="submit">目標を保存する</button></form></section>`:'';
     const criteriaPanel=s.criteria_editable?`<details id="criteria-editor"><summary>主・副基準を変更する（練習の前後・ゲーム間のみ）</summary><p>下の文を変更して保存すると、次の判断から使います。変更せず、そのまま始めることもできます。</p><form id="criteria-form">${criterion('edit-main',value.main)}${criterion('edit-secondary',value.secondary)}<button type="submit">判断基準を保存する</button></form></details>`:'<p class="caption">主・副基準はこのゲーム中は変更できません。練習後・各ゲーム終了後の画面で変更できます。</p>';
     return goal+criteriaPanel+'<p id="settings-save-status" class="success" role="status" hidden></p>';
   }

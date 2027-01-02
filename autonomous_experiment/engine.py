@@ -366,7 +366,7 @@ class Experiment(FollowupMixin):
             result = 'Not Invest' if not c['choice'] else 'Success' if p['id'] in winners else 'Failure'
             old = p['wealth']
             p['wealth'] = old*(1.10 if not c['choice'] else 1.16 if p['id'] in winners else 1.)
-            record = dict(session_id=s['id'],stage=s['stage'],game=s['game'],period=s['turn'],
+            record = dict(session_id=s['id'],session_code=s['code'],stage=s['stage'],game=s['game'],period=s['turn'],
                 player_id=p['id'],player_number=p['number'],is_bot=p['bot'],
                 participant_label=p.get('label',f"P{p['number']:02}"),record_status='finalized',
                 timing_profile=s.get('timing_profile','legacy'),
@@ -512,7 +512,7 @@ class Experiment(FollowupMixin):
                         c=dict(choice=tentative['choice'],rt=tentative['first_rt'],
                                received=tentative['received'],source='participant_tentative')
                     # A participant who has not responded is not labelled as a timeout on withdrawal.
-                    record=dict(session_id=s['id'],stage=s['stage'],game=s['game'],period=s['turn'],
+                    record=dict(session_id=s['id'],session_code=s['code'],stage=s['stage'],game=s['game'],period=s['turn'],
                         player_id=p['id'],player_number=p['number'],is_bot=p['bot'],
                         participant_label=p.get('label',f"P{p['number']:02}"),
                         record_status='aborted_before_result',
@@ -663,6 +663,12 @@ class Experiment(FollowupMixin):
     def export_csv(self, session_id):
         rows=self.records(session_id)
         if not rows: return b''
+        # Older raw logs predate the form's run-code field. Enrich the export
+        # from its owning session without rewriting historical observations.
+        with self.connection() as db:
+            session=db.execute('SELECT code FROM sessions WHERE id=?',(session_id,)).fetchone()
+        if session:
+            for row in rows:row.setdefault('session_code',session['code'])
         fields=list(dict.fromkeys(key for row in rows for key in row))
         output=io.StringIO(newline=''); writer=csv.DictWriter(output,fieldnames=fields)
         writer.writeheader()

@@ -1,5 +1,5 @@
 """Synthetic-only coverage for external surveys, restart gates and no-fine rules."""
-import json,tempfile,unittest
+import csv,io,json,tempfile,unittest
 from pathlib import Path
 from urllib.parse import parse_qs,urlsplit
 from engine import Experiment,hypothetical_settlement
@@ -45,6 +45,25 @@ class ExternalSurveyTests(unittest.TestCase):
             config=forms();config['post_game']['url']=bad
             self.assertIsNone(prefilled_link(config,'post_game','QA00',1,'QA'))
         self.assertIsNone(prefilled_link({},'post_game','QA00',1,'QA'))
+    def test_pasted_url_cannot_prefill_quality_or_rating_answers(self):
+        config=forms();config['post_game']['url']+='?entry.99=7&entry.88=2&entry.1=OTHER&draftResponse=OLD'
+        values=parse_qs(urlsplit(prefilled_link(config,'post_game','QA00',2,'QA-RUN')).query)
+        self.assertEqual(values,{'usp':['pp_url'],'entry.1':['QA00'],'entry.2':['2'],'entry.3':['QA-RUN']})
+    def test_csv_run_code_matches_form_and_legacy_export_does_not_rewrite_logs(self):
+        self.enter()
+        self.engine.tentative(self.code,self.token,1,1,'main',1,2,now=2)
+        self.engine.submit(self.code,self.token,1,1,'main',1,5,now=5)
+        with self.engine.transaction(self.code) as (db,s):
+            sid=s['id'];human=next(p for p in s['players'] if not p['bot'])
+            row=db.execute('SELECT record FROM logs WHERE session_id=? AND player_id=?',(sid,human['id'])).fetchone()
+            record=json.loads(row[0]);self.assertEqual(record.pop('session_code'),self.code)
+            db.execute('UPDATE logs SET record=? WHERE session_id=? AND player_id=?',(json.dumps(record),sid,human['id']))
+        before=self.engine.records(sid)
+        exported=list(csv.DictReader(io.StringIO(self.engine.export_csv(sid).decode('utf-8-sig'))))
+        self.assertTrue(exported);self.assertTrue(all(r['session_code']==self.code for r in exported))
+        link=parse_qs(urlsplit(prefilled_link(forms(),'post_game','QA00',1,self.code)).query)
+        self.assertEqual(link['entry.3'][0],exported[0]['session_code'])
+        self.assertEqual(self.engine.records(sid),before)
     def test_no_fine_profile_rejects_budget_goal_and_has_no_fine_settlement(self):
         v=self.engine.view(self.code,self.token,now=0)
         self.assertFalse(v['fine_enabled']);self.assertEqual(v['settlement_rule'],'rank-reward-no-fine-20261228')

@@ -14,7 +14,7 @@ from streamlit_bridge import dispatch_message
 from runtime_config import read_support_rules,read_profile_bundle
 
 st.set_page_config(page_title='反復投資実験',layout='centered')
-APP_BUILD='position-aware-rank-gaps-common-rt-ct-notices-20270102.6'
+APP_BUILD='audit-survey-order-run-code-prefills-20270103.1'
 
 
 @st.cache_resource

@@ -2,7 +2,7 @@
 import json
 import re
 from pathlib import Path
-from urllib.parse import parse_qsl,urlencode,urlsplit,urlunsplit
+from urllib.parse import urlencode,urlsplit,urlunsplit
 
 
 def load_config():
@@ -24,7 +24,9 @@ def prefilled_link(config,kind,participant,game,session):
     required=['participant_field','session_field']+(['game_field'] if kind=='post_game' else [])
     if any(not re.fullmatch(r'entry\.\d+',form.get(key,'')) for key in required):return None
     fields={'participant_field':participant,'game_field':str(game),'session_field':session}
-    values=dict(parse_qsl(parsed.query,keep_blank_values=True));values['usp']='pp_url'
+    # A pasted prefilled URL may contain ratings or attention-check answers.
+    # Start fresh and fill only the researcher-approved linking fields below.
+    values={'usp':'pp_url'}
     for name,value in fields.items():
         key=form.get(name,'')
         if key:
