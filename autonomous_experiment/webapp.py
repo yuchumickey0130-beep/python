@@ -150,6 +150,8 @@ class ExperimentApp:
                 with self.lock:self.followup_login_failures.append(time.monotonic())
                 raise
             return 200,result
+        elif path == '/api/followup/test-reset':
+            return 200,engine.reset_test_session(data['code'],token)
         elif path == '/api/followup/setup':
             engine.save_setup(data['code'],token,data['step'],data['answers'])
         elif path == '/api/followup/begin':

@@ -161,7 +161,7 @@ def condition(criterion,ctx):
         if criterion['operator']=='以上':return True if low>=target else False if high<target else None
         return True if high<=target else False if low>target else None
     value={'直前人数':ctx['x']['N'] if ctx['previous'] else None,
-        '公開からの経過':ctx['age'],'次の公開まで':ctx['x']['D']}[key]
+        '公開からの経過':ctx['age'],'次の公開まで':ctx['x']['D'] if ctx.get('next_publication') is not None else None}[key]
     if value is None:return None
     return value>=criterion['threshold'] if criterion['operator']=='以上' else value<=criterion['threshold']
 
@@ -184,6 +184,22 @@ def describe(c):
     return condition+'なら、'+action
 
 
+def criterion_fact(c,ctx,player):
+    """Only facts needed for this selected, evaluable criterion."""
+    key=c['key']
+    if key=='直前人数':return f"直前の投資人数は{ctx['x']['N']:g}人です。"
+    if key=='直前成否':return {'Success':'直前の投資は成功でした。','Failure':'直前の投資は失敗でした。','Not Invest':'直前の選択は非投資でした。'}[ctx['previous']['result']]
+    if key=='投資履歴':return history_trend(c,ctx['history'])[1]+'。'
+    if key=='公開からの経過':return f"前回の公開から{ctx['age']}ターン経過しています。"
+    if key=='次の公開まで':return f"次の公開まで残り{ctx['x']['D']}ターンです。"
+    if key in ('公開順位','公開首位差'):
+        low,high=ctx['bounds']['rank' if key=='公開順位' else 'gap']
+        value=f'{low:g}' if low==high else f'{low:g}〜{high:g}'
+        fact='順位は'+value+'位の範囲です。' if key=='公開順位' else '首位との差は'+value+'ポイントの範囲です。'
+        return f"ターン{player['published_turn']}終了時の公開情報では、"+fact
+    return ''
+
+
 def rt_state(session,player,history,rt,settings=None):
     settings=settings or {}
     fresh=player.get('published_turn')==session['turn']-1
@@ -204,49 +220,35 @@ def rt_state(session,player,history,rt,settings=None):
 def messages(session,player,history,choice,rt,rules,distribution):
     constants=rules.get('settings',{})
     practice=session.get('stage')=='practice'
-    if not practice and session['turn']<constants.get('モデル通知の開始ターン',4):return [],None
     setting=session['support_settings'];main=setting['main'];secondary=setting['secondary']
     x,bounds=features(session,player,history,distribution)
     previous=history[-1] if history else None
     age=session['turn']-1-player['published_turn'] if player.get('published_turn') is not None else None
-    ctx=dict(x=x,bounds=bounds,previous=previous,age=age,history=history)
+    ctx=dict(x=x,bounds=bounds,previous=previous,age=age,history=history,next_publication=next((t for t in player.get('schedule',[]) if t>=session['turn']),None))
     m,z=condition(main,ctx),condition(secondary,ctx)
-    known=[c for c in (main,secondary) if c['key']!='なし']
-    relevant={FACTOR[c['key']] for c in known}
-    if 'intensities' not in rules:relevant.update(session.get('accepted_traits',[]))
-    ids=[];fields={}
+    ids=[];fields={};facts={}
     add=lambda name:ids.append(name) if name not in ids else None
-    both=m is True and z is True
     action=lambda c:1 if c.get('action')=='投資' else 0 if c.get('action')=='非投資' else None
     mismatch=lambda c,a:a is True and action(c) is not None and action(c)!=choice
-    if both and action(main) is not None and action(secondary) is not None and action(main)!=action(secondary):add('C_CONFLICT')
+    entries=[('MAIN',main,m),('SUB',secondary,z)]
+    if m is True and z is True and action(main) is not None and action(secondary) is not None and action(main)!=action(secondary):
+        add('C_CONFLICT')
     elif mismatch(main,m) and mismatch(secondary,z):add('C_BOTH')
     else:
-        if mismatch(main,m):add('C_MAIN')
-        if mismatch(secondary,z):add('C_SUB')
-    if m is True and action(main) is None:add('C_MAIN_CHECK')
-    if z is True and action(secondary) is None:add('C_SUB_CHECK')
-    if any(c['key']!='なし' and a is None for c,a in [(main,m),(secondary,z)]):add('C_UNKNOWN')
-    if 'N' in relevant and previous:add('N_PAST')
-    if 'SF' in relevant and previous:add({'Success':'SF_SUCCESS','Failure':'SF_FAILURE','Not Invest':'SF_NONE'}[previous['result']])
-    public=bool(relevant.intersection({'R','T','D'}) or setting['goal'] in ('１位','上位４位','最下位回避'))
-    if public:add('PUBLIC_NONE' if age is None else 'PUBLIC_FRESH' if age==0 else 'PUBLIC_OLD')
-    if 'D' in relevant and x['D']==1:add('PUBLIC_NEXT')
+        for role,c,applies in entries:
+            if c['key']=='なし' or applies is None:continue
+            name='C_'+role+('_OUTSIDE' if applies is False else '_CHECK' if action(c) is None else '' if mismatch(c,applies) else '_MATCH')
+            add(name);facts[name]=criterion_fact(c,ctx,player)
+    if 'C_CONFLICT' in ids or 'C_BOTH' in ids:
+        combined=''.join(dict.fromkeys(criterion_fact(c,ctx,player) for _,c,a in entries if a is True))
+        facts[ids[0]]=combined
     profile=session['participant_profile']
     predicted=probability(profile['prediction'],x)
     if 'intensities' not in rules:
-        if not practice and predicted<=constants.get('投資予測の下限',.2) and choice==1:add('MODEL_LOW')
-        if not practice and predicted>=constants.get('投資予測の上限',.8) and choice==0:add('MODEL_HIGH')
+        if not practice and session['turn']>=constants.get('モデル通知の開始ターン',4) and predicted<=constants.get('投資予測の下限',.2) and choice==1:add('MODEL_LOW')
+        if not practice and session['turn']>=constants.get('モデル通知の開始ターン',4) and predicted>=constants.get('投資予測の上限',.8) and choice==0:add('MODEL_HIGH')
     direction,streak=rt_state(session,player,history,rt,constants)
-    first=constants.get('時間のカウント開始',4)+constants.get('時間の連続回数',3)-1
-    if session['turn']>=first and streak>=constants.get('時間の連続回数',3):
-        if constants.get('短時間の継続を通知','はい')=='はい' and direction=='short':add('TIME_SHORT')
-        if constants.get('長時間の継続を通知','はい')=='はい' and direction=='long':add('TIME_LONG')
-    if 'H' in relevant:
-        hc=next((c for c in known if c['key']=='投資履歴'),{'method':'rate'})
-        trend,history_text=history_trend(hc,history)
-        add('H_INVEST' if trend=='投資傾向' else 'H_HOLD' if trend=='非投資傾向' else 'H_PENDING')
-        fields['履歴説明']=history_text
+    # Timing remains recorded for analysis, without an independent advice card.
     wealth=player['wealth'];remaining=(session.get('practice_turns',3) if practice else session.get('main_turns',16))-session['turn']
     target=setting['target'];goal=setting['goal']
     if goal=='到達資産':
@@ -264,7 +266,7 @@ def messages(session,player,history,choice,rt,rules,distribution):
         elif bounds['rank']:
             threshold=1 if goal=='１位' else 4
             low,high=bounds['rank'];inside=True if high<=threshold else False if low>threshold else None
-        add('RANK_PENDING' if inside is None else 'RANK_INSIDE' if inside else 'RANK_OUTSIDE')
+        if inside is not None:add('RANK_INSIDE' if inside else 'RANK_OUTSIDE')
     if goal=='最大罰金' and session.get('fine_enabled',True):
         n=sum(r['executed_choice']==1 for r in history);k=n+choice;budget=setting['budget']
         before=80*n;after=80*k
@@ -277,12 +279,8 @@ def messages(session,player,history,choice,rt,rules,distribution):
         if k and allowed<5:add('BUDGET_TOP4')
         elif k and allowed<8:add('BUDGET_RANK')
         fields.update(予算額=round(budget),今回前上限=before,選択後上限=after,選択後回数=k,許容順位=allowed,超過開始順位=allowed+1)
-    matched=any(a is True and action(c)==choice for c,a in [(main,m),(secondary,z)])
-    consistent=matched and not any(mismatch(c,a) or (c['key']!='なし' and a is None) for c,a in [(main,m),(secondary,z)])
-    if consistent:add('CRITERION_MATCH' if ids else 'NORMAL_MATCH')
-    if not ids:add('NORMAL_OTHER')
     # Model notifications supplement common support; they never choose or
-    # suppress the fallback text. A/B/C therefore share the same common text.
+    # change the criterion/goal checks shared by all support conditions.
     if 'intensities' in rules:
         for name in model_notifications(session,prediction_state(session,player,history,distribution),choice,rules):add(name)
     fields.update(主基準=describe(main),副基準=describe(secondary),直前人数=x['N'],公開経過=age,
@@ -291,10 +289,7 @@ def messages(session,player,history,choice,rt,rules,distribution):
     result=[]
     for name in ids:
         if name not in texts:continue  # Disabled scenes are intentionally absent.
-        text=texts[name]
-        if 'intensities' not in rules:
-            if name in ('H_INVEST','H_HOLD'):text='{履歴説明}。今回も同じ理由で進めるか、別の条件も見てみるか確認できます。'
-            if name=='H_PENDING':text='{履歴説明}。設定した履歴条件との照合は保留し、ほかの情報も確認できます。'
+        text=facts.get(name,'')+texts[name]
         if name in ('MODEL_LOW','MODEL_HIGH') and session.get('condition')!='normal':
             text+=' 今回は成功抽選の条件も異なるため、条件に合わせて方針を変えることもできます。'
         for key,value in fields.items():text=text.replace('{'+key+'}',str(value))

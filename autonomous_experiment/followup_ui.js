@@ -74,18 +74,15 @@ window.followupUI=(()=>{
   }
   function introduction(s,game){
     const g=guide(s,game);if(!g)return '';
-    return `<section class="info" data-guide-intro="${esc(g.name)}"><h3>こんにちは、${esc(g.name)}です。</h3><p>このゲームでは、あなたの目標や判断基準の確認をお手伝いします。参考にするかどうか、最後はあなたが決めてください。</p></section>`;
+    return `<section class="info" data-guide-intro="${esc(g.name)}"><h3>支援モデル「${esc(g.name)}」の紹介</h3><p>「${esc(g.name)}」です。あなたの目標や判断基準に沿って、選択の確認に使う情報をお伝えします。最後の判断はご自身で行えます。</p></section>`;
   }
   function banner(s){
-    const g=guide(s);return g&&s.stage==='main'&&['decision','result','game_summary','paused','break'].includes(s.phase)?`<p class="caption" data-support-guide="${esc(g.name)}">今回の担当：<b>${esc(g.name)}</b>（${g.game}ゲーム目）</p>`:'';
+    const g=guide(s,s.stage==='practice'?1:s.game);return g&&['practice_ready','practice_finished','decision','result','game_summary','paused','break'].includes(s.phase)?`<p class="caption" data-support-guide="${esc(g.name)}">支援モデル：<b>${esc(g.name)}</b>（${s.stage==='practice'?'練習':g.game+'ゲーム目'}）</p>`:'';
   }
-  function condition(s){
-    const single=s.decision_progression==='single';
-    return `<h3>${s.stage==='practice'?'練習 '+(s.practice_turns||3)+'ターン':'ゲーム '+s.game+'/3'}</h3><p>この${s.stage==='practice'?'練習':'ゲーム'}は${s.stage==='practice'?(s.practice_turns||3):s.main_turns}ターンです。４人以下の投資では全員成功、５人以上では４人が成功します。</p><p>各ゲームは500ポイントから始まります。投資額はその時点の資産の10％です。500ポイントなら、非投資で550、投資成功で580、失敗では500になります。</p><p>判断は最大${esc(s.durations?.decision??60)}秒です。${single?'「投資する」「投資しない」を押すと、その選択を確定してすぐ結果へ進みます。仮選択や追加の確定操作はありません。未選択のまま締切になると自動非投資になります。':'まず仮選択して支援を確認し、「この内容で確定する」を押すとすぐ結果へ進みます。締切時は最後の仮選択を採用し、未選択なら非投資になります。'}結果は${esc(s.durations?.result??15)}秒表示します。${s.result_progression==='confirmed'?'結果を確認して「はい」を押すと、待たずに次へ進みます。':''}</p><details><summary>今回の成功抽選</summary><table><tr><th>投資人数（あなたを含む）</th><th>あなたの成功確率</th></tr>${s.condition_table.map(r=>`<tr><td>${r.n}人</td><td>約${(r.human*100).toFixed(1)}％</td></tr>`).join('')}</table><p class="caption">投資した場合の確率です。今回の人数は結果が出るまで分かりません。</p></details><p>${s.fine_enabled===false?'今回は罰金なしです。１〜３位の報酬想定は3,000円・1,500円・1,000円、４〜８位は０円です。':'今回は罰金ありです。１〜３位の報酬想定は3,000円・1,500円・1,000円、４位は０円、５〜８位の罰金想定は投資回数×最終順位×10円です。'}実際のお金の支払いや徴収はありません。</p>`;
-  }
+
   function render(s){
-    if(s.phase==='practice_ready')return (s.study_kind==='collection'?'<h3>最初に操作を練習します</h3><p>あなた１人とBot７体で行います。練習の後、本番は16ターンのゲームを３回続けて行います。各ゲームで相手を抽選し直します。資産分布の公開間隔は２〜５ターンです。</p>'+condition(s):'<h3>支援の操作を練習します</h3><p>仮選択すると、主・副基準や目標に沿う助言を確認できます。選び直しや目標の変更も試せます。判断基準は練習後に見直せます。「この内容で確定する」を押すと結果へ進みます。</p>')+'<p>練習は３ターンです。練習の資産・選択履歴・投資回数は本番へ持ち越しません。本番は改めて500ポイントから始まります。</p><p>準備ができたら、下のボタンを押してください。</p><button id="practice-begin" class="primary">練習を始める</button>';
-    if(s.phase==='practice_finished')return '<h3>練習が終了しました</h3><p>ここから本番の'+s.main_turns+'ターン×３ゲームを行います。練習の結果は持ち越さず、第１ゲームは500ポイントから始まります。</p>'+introduction(s,1)+'<p>準備ができたら、下のボタンを押してください。</p><button id="main-begin" class="primary">本番を始める</button>';
+    if(s.phase==='practice_ready')return (s.study_kind==='collection'?'<h3>最初に操作を練習します</h3>':'<h3>支援の操作を練習します</h3><p>仮選択すると、主・副基準や目標に沿う助言を確認できます。選び直しや目標の変更も試せます。判断基準は練習後に見直せます。「この内容で確定する」を押すと結果へ進みます。</p>')+'<p>練習は３ターンです。練習の資産・選択履歴・投資回数は本番へ持ち越しません。本番は改めて500ポイントから始まります。</p><p>準備ができたら、下のボタンを押してください。</p><button id="practice-begin" class="primary">練習を始める</button>';
+    if(s.phase==='practice_finished')return '<h3>練習が終了しました</h3><p>ここから本番の'+s.main_turns+'ターン×３ゲームを行います。練習の結果は持ち越さず、第１ゲームは500ポイントから始まります。</p><p>準備ができたら、下のボタンを押してください。</p><button id="main-begin" class="primary">本番を始める</button>';
 
     if(s.phase==='game_summary')return finalSummary(s)+advice({...s,support_messages:s.end_support_messages||[]})+'<hr><button id="summary-next" class="primary">次へ</button>';
     if(s.phase==='break'&&s.manual_game_summary)return surveyPanel(s)+(!s.external_surveys?.enabled||s.external_surveys.post_game_confirmed?`<h3>ゲーム${s.game+1}の準備</h3>${introduction(s,s.game+1)}<p>準備ができたら、次のゲームを始めてください。ここで休憩することもできます。</p><button id="ready" class="primary">ゲーム${s.game+1}を始める</button>`:'');
@@ -95,9 +92,9 @@ window.followupUI=(()=>{
         `<h3>休憩と次のゲームの準備</h3><p>最低${esc(s.durations.rest)}秒の休憩と、準備確認の後に次へ進みます。</p>`+(s.ready?'<p class="success">準備完了を受け付けました。</p>':'<p><label><input type="checkbox" id="understood">準備ができました</label></p><button id="ready" class="primary" disabled>準備できました</button>'):'');
     }
     if(s.phase==='paused')return '<h3>途中の状態を保存しています</h3><p>ここから続けることも、閉じて別の日に再開することもできます。案内リンクと参加者IDはそのまま使えます。</p><button id="resume-followup" class="primary">続きから再開する</button>';
-    if(s.phase==='collection_setup')return '<h3>支援なしのデータ収集</h3><p>あなた１人とBot７体で、16ターンのゲームを３回行います。判断への助言は表示しません。各ゲームで相手を抽選し直します。判断は最大30秒、結果表示は最大30秒です。ゲーム間は自分のペースで休憩できます。途中で閉じても同じIDで続きから再開できます。</p><p>資産分布が公開される間隔は２〜５ターンです。公開時に表示される匿名のヒストグラムと自分の資産を参考にできます。他の人の個別の資産は表示しません。</p>'+condition(s)+'<form id="collection-start"><p><label><input type="checkbox" id="collection-understood">ルールと今回の罰金条件を確認しました</label></p><button id="collection-begin" class="primary" disabled>このゲームを始める</button></form>';
+    if(s.phase==='collection_setup')return '<h3>支援なしのデータ収集</h3><form id="collection-start"><p><label><input type="checkbox" id="collection-understood">準備ができました</label></p><button id="collection-begin" class="primary" disabled>このゲームを始める</button></form>';
     if(s.phase==='setup_primary'||s.phase==='game_setup'){
-      const first=s.phase==='setup_primary';return condition(s)+(first&&s.support_revision?`<p>本番は${s.main_turns}ターン×３ゲームです。ゲームごとに、過去の選び方を参考にした情報の出方が変わります。目標・判断基準の設定は３ゲームで引き継ぎます。</p>${s.support_guides?.length?`<p>担当は体験順に${s.support_guides.map(g=>`「${esc(g.name)}」`).join('・')}です。各ゲームの前に紹介します。</p>`:''}`:'')+`<hr><h3>${first?esc(s.support_intro?.INIT_MAIN||'最初に、ご自身の目標と主基準を選んでください'):'今回の目標・基準を確認してください'}</h3><p>目標と、選ぶときに重視したい基準は別に設定できます。基準を固定しないこともできます。</p><form id="followup-setup">${settings('setup',s.pending_support_settings||s.support_settings,!first,s.fine_enabled!==false)}<button class="primary" type="submit">${first?(s.support_revision?'次へ：副基準を選ぶ':'次へ：過去の傾向を確認する'):'この設定でゲームを始める'}</button></form>`;
+      const first=s.phase==='setup_primary';return (first?introduction(s,1):introduction(s,s.game))+(first&&s.support_revision?`<p>３ゲームで、情報の示し方が異なる３種類の支援モデルを試します。名前は体験順に${(s.support_guides||[]).map(g=>`「${esc(g.name)}」`).join('・')}です。目標・判断基準は引き継ぎます。</p>`:'')+`<hr><h3>${first?esc(s.support_intro?.INIT_MAIN||'最初に、ご自身の目標と主基準を選んでください'):'今回の目標・基準を確認してください'}</h3><p>目標と、選ぶときに重視したい基準は別に設定できます。基準を固定しないこともできます。</p><form id="followup-setup">${settings('setup',s.pending_support_settings||s.support_settings,!first,s.fine_enabled!==false)}<button class="primary" type="submit">${first?(s.support_revision?'次へ：副基準を選ぶ':'次へ：過去の傾向を確認する'):'この設定でゲームを始める'}</button></form>`;
     }
     if(s.phase==='setup_profile'&&s.support_revision){
       const recommended=!!s.secondary_recommendation?.factor;
@@ -108,7 +105,7 @@ window.followupUI=(()=>{
     return '';
   }
   function advice(s){
-    const messages=s.support_messages||[];
+    const messages=(s.support_messages||[]).filter(m=>['criterion','goal','model'].includes(m.group)&&!['C_UNKNOWN','NORMAL_OTHER','RANK_PENDING'].includes(m.id));
     if(!s.support_revision)return messages.length?'<div aria-live="polite">'+messages.map(m=>`<p data-support-id="${esc(m.id)}">${esc(m.text)}</p>`).join('')+'</div>':'';
     const groups=new Map();for(const m of messages){if(!groups.has(m.group))groups.set(m.group,[]);groups.get(m.group).push(m);}
     return messages.length?'<div aria-live="polite">'+[...groups].map(([group,rows])=>`<section data-support-group="${esc(group)}"><h4 style="margin:14px 0 6px">${esc(s.support_headings?.[group]||'参考情報')}</h4>${rows.map(m=>`<p data-support-id="${esc(m.id)}">${esc(m.text)}</p>`).join('')}</section>`).join('')+'</div>':'';
@@ -130,7 +127,7 @@ window.followupUI=(()=>{
   }
   function review(s){
     if(!s.support_review?.length)return '';
-    return '<section><h3>３ゲームの支援を振り返る</h3><p>担当は体験した順番です。名前を開くと、このゲーム中に表示された助言を確認できます。</p>'+s.support_review.map(g=>{const name=g.guide?.name||guide(s,g.game)?.name;return `<details><summary>${name?esc(name)+'（'+g.game+'ゲーム目）':'ゲーム'+g.game}</summary>${g.turns.length?g.turns.map(t=>`<p><b>ターン${t.turn}</b></p>`+t.messages.map(m=>`<p>${esc(m.text)}</p>`).join('')).join(''):'<p>このゲームでは該当する助言の表示がありませんでした。</p>'}</details>`;}).join('')+'</section>';
+    return '<section><h3>３ゲームの支援を振り返る</h3><p>支援モデル名は体験した順番です。名前を開くと、このゲーム中に表示された助言を確認できます。</p>'+s.support_review.map(g=>{const name=g.guide?.name||guide(s,g.game)?.name;return `<details><summary>${name?esc(name)+'（'+g.game+'ゲーム目）':'ゲーム'+g.game}</summary>${g.turns.length?g.turns.map(t=>`<p><b>ターン${t.turn}</b></p>`+t.messages.map(m=>`<p>${esc(m.text)}</p>`).join('')).join(''):'<p>このゲームでは該当する助言の表示がありませんでした。</p>'}</details>`;}).join('')+'</section>';
   }
   function panel(s){
     if(!s.study_id||s.study_kind==='collection'||(!s.goal_editable&&!s.criteria_editable))return '';

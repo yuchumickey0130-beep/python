@@ -195,7 +195,9 @@ class FollowupTests(unittest.TestCase):
         self.assertTrue(all(x['main_turns']==12 for x in records))
         self.assertTrue(all(x['profile_version']=='synthetic' for x in records))
         self.assertTrue(all(x['support_rules_version']==read_support_rules()['version'] for x in records))
-        self.assertEqual(len([r for r in records if not r['is_bot'] and r['period']<=3 and r['support_messages']]),0)
+        early=[r for r in records if not r['is_bot'] and r['period']<=3]
+        self.assertTrue(any(r['support_messages'] for r in early))
+        self.assertFalse(any(message['id'].startswith('MODEL_') for r in early for message in r['support_messages']))
         self.assertTrue(any(r['support_messages'] for r in records if not r['is_bot'] and r['period']>=4))
         reopened=Experiment(self.path)
         self.assertEqual(reopened.view(code,token)['phase'],'followup_games_finished')

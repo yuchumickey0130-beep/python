@@ -34,7 +34,8 @@ class SupportTests(unittest.TestCase):
         main=dict(key='直前人数',action='非投資',threshold=5,operator='以上')
         self.state['support_settings']['main']=main
         ids=self.ids(1)
-        self.assertTrue({'C_MAIN','N_PAST','BUDGET_OLD_OVER'}<=ids)
+        self.assertTrue({'C_MAIN','BUDGET_OLD_OVER'}<=ids)
+        self.assertNotIn('N_PAST',ids)
         self.assertFalse({'PUBLIC_NONE','SF_SUCCESS'}&ids)
 
     def test_bin_overlap_never_becomes_a_certain_rank_condition(self):
@@ -50,7 +51,7 @@ class SupportTests(unittest.TestCase):
         self.history += [dict(self.history[-1],period=i) for i in (4,5)]
         self.assertEqual(support.rt_state(self.state,self.player,self.history,9.1),(None,0))
         self.assertEqual(support.rt_state(self.state,self.player,self.history,9)[0],'short')
-        self.assertIn('TIME_SHORT',{m['id'] for m in support.messages(self.state,self.player,self.history,1,9,self.rules,Experiment.distribution)[0]})
+        self.assertNotIn('TIME_SHORT',{m['id'] for m in support.messages(self.state,self.player,self.history,1,9,self.rules,Experiment.distribution)[0]})
         self.state['timing_interrupted']=True
         self.assertEqual(support.rt_state(self.state,self.player,self.history,5),(None,0))
 

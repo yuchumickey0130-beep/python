@@ -45,7 +45,7 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert(requests.every(r=>!r.path.includes('survey')));
  const revised={...state,support_revision:'support-abc-common-12turns-20261231',main_turns:12,support_intro:{},support_settings:{...settings,secondary:{key:'直前人数',threshold:4,operator:'以上',action:'確認のみ'}}};
  const revisedStart=mount(revised);
- assert(revisedStart.includes('12ターン×３ゲーム'));assert(revisedStart.includes('次へ：副基準を選ぶ'));
+ assert(!revisedStart.includes('投資成功で580'));assert(revisedStart.includes('次へ：副基準を選ぶ'));
  const recommendation=mount({...revised,phase:'setup_profile',secondary_recommendation:{factor:'N'},trait_candidates:[]});
  assert(recommendation.includes('おすすめ（変更可）'));assert(!recommendation.includes('ご自身の感覚に近い'));
  assert.equal(elements.get('profile-secondary-key').value,'直前人数');
@@ -80,7 +80,7 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  const resultEditor=mount({...active,phase:'result'});assert(!resultEditor.includes('id="criteria-form"'));assert(resultEditor.includes('id="goal-form"'));
  assert(ui.render({...revised,phase:'game_summary',end_support_messages:[{id:'BUDGET_FINAL_OK',group:'goal',text:'確定した予算結果'}]}).includes('確定した予算結果'));
  const noFine=mount({...state,fine_enabled:false});
- assert(noFine.includes('今回は罰金なし'));
+ assert(!noFine.includes('今回の成功抽選'));
  assert(!noFine.includes('value="最大罰金"'));
  const wait=mount({...state,phase:'break',durations:{rest:120},external_surveys:{enabled:true,post_game_confirmed:false,post_game_url:null,test_bypass:false}});
  assert(wait.includes('フォーム準備中'));assert(!wait.includes('id="ready"'));assert(!wait.includes('id="survey-confirm"'));
@@ -104,7 +104,7 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  const baseline=mount(collection);
  const startCount=requests.filter(r=>r.path==='/api/followup/begin').length;
  const practice=mount({...collection,phase:'practice_ready',stage:'practice',game:0,practice_turns:3});
- assert(practice.includes('練習を始める'));assert(practice.includes('練習 3ターン'));assert(!practice.includes('ゲーム 0/3'));
+ assert(practice.includes('練習を始める'));assert(practice.includes('練習は３ターン'));assert(!practice.includes('ゲーム 0/3'));
  assert.equal(requests.filter(r=>r.path==='/api/followup/begin').length,startCount,'rendering never starts the clock');
  await elements.get('practice-begin').onclick();
  assert(requests.some(r=>r.path==='/api/followup/begin'&&r.data.step==='practice'));
@@ -113,7 +113,7 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  await elements.get('main-begin').onclick();
  assert(requests.some(r=>r.path==='/api/followup/begin'&&r.data.step==='main'));
  mount(collection);
- assert(baseline.includes('支援なしのデータ収集'));assert(baseline.includes('最大30秒'));
+ assert(baseline.includes('支援なしのデータ収集'));assert(!baseline.includes('投資成功で580'));
  assert(!baseline.includes('支援を確認'));assert(!baseline.includes('id="followup-setup"'));
  assert(!baseline.includes('id="setup-goal"'));assert.equal(ui.panel({...collection,phase:'decision'}),'');
  assert.equal(elements.get('collection-begin').disabled,true);
@@ -123,13 +123,17 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert(requests.some(r=>r.path==='/api/followup/setup'&&r.data.step==='collection'));
  const guides=[{name:'はじめ',game:1},{name:'まなか',game:2},{name:'しゅう',game:3}];
  const named={...revised,support_guides:guides,stage:'main',manual_game_summary:true};
- const firstIntro=ui.render({...named,stage:'practice',phase:'practice_finished'});
- assert(firstIntro.includes('こんにちは、はじめです。'));assert(!firstIntro.includes('こんにちは、まなか'));
+ const firstIntro=ui.render({...named,stage:'practice',phase:'setup_primary'});
+ assert(firstIntro.includes('支援モデル「はじめ」の紹介'));assert(!firstIntro.includes('支援モデル「まなか」の紹介'));
  const nextIntro=ui.render({...named,phase:'break',external_surveys:{enabled:true,post_game_confirmed:true}});
- assert(nextIntro.includes('こんにちは、まなかです。'));
- assert(!ui.render({...named,phase:'break',external_surveys:{enabled:true,post_game_confirmed:false}}).includes('こんにちは、まなか'));
- assert(ui.banner({...named,phase:'decision'}).includes('今回の担当'));assert(ui.banner({...named,phase:'decision'}).includes('はじめ'));
+ assert(nextIntro.includes('支援モデル「まなか」の紹介'));
+ assert(!ui.render({...named,phase:'break',external_surveys:{enabled:true,post_game_confirmed:false}}).includes('支援モデル「まなか」の紹介'));
+ assert(ui.banner({...named,phase:'decision'}).includes('支援モデル：'));assert(ui.banner({...named,phase:'decision'}).includes('はじめ'));
  assert.equal(ui.banner({...named,study_kind:'collection',phase:'decision'}),'');
+ assert(ui.banner({...named,stage:'practice',game:0,phase:'decision'}).includes('はじめ'));
+ assert(!firstIntro.includes('500ポイントなら'));assert(!firstIntro.includes('今回の成功抽選'));
+ const filtered=ui.advice({...named,support_messages:[{id:'N_PAST',group:'number',text:'重複した人数'},{id:'PUBLIC_NONE',group:'public',text:'不明な公開情報'},{id:'C_UNKNOWN',group:'criterion',text:'全基準不明'},{id:'C_MAIN_MATCH',group:'criterion',text:'主基準に沿う'}]});
+ assert(!filtered.includes('重複した人数'));assert(!filtered.includes('不明な公開情報'));assert(!filtered.includes('全基準不明'));assert(filtered.includes('主基準に沿う'));
  const configuredTest=mount({...named,phase:'break',external_surveys:{enabled:true,post_game_confirmed:false,post_game_url:'https://docs.google.com/forms/d/e/SYNTHETIC/viewform',test_bypass:true}});
  assert(configuredTest.includes('はじめ（ゲーム1）のアンケート'));assert(elements.has('survey-bypass'));
  elements.get('survey-bypass').dataset={kind:'post_game'};await elements.get('survey-bypass').onclick();

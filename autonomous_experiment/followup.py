@@ -347,6 +347,38 @@ class FollowupMixin:
             self.event(db,s,'followup_enrolled',{'condition_order':order,'support_intensity_order':support_order,'consent_version':None if researcher_managed else c['version'],'consent_method':s['consent']['method']},now)
             return dict(code=s['code'],token=token,resumed=False,study_id=study_id)
 
+    def reset_test_session(self,code,token,now=None):
+        """Archive a synthetic run and release its enrolment slot; never delete logs."""
+        now=time.time() if now is None else now
+        with self.connection() as db:
+            row=db.execute('SELECT state FROM sessions WHERE code=?',(code,)).fetchone()
+            if not row:raise ValueError('テスト回を確認してください。')
+            initial=json.loads(row['state']);self.player(initial,token)
+        if not initial.get('study_id') or not initial.get('is_test'):
+            raise PermissionError('最初からのやり直しはテスト回だけで利用できます。')
+        with self.study(initial['study_id']) as (db,c):
+            row=db.execute('SELECT state FROM sessions WHERE code=?'+(' FOR UPDATE' if self.database_url else ''),(code,)).fetchone()
+            s=json.loads(row['state']);p=self.player(s,token)
+            if (not s.get('is_test') or not c['version'].startswith('SYNTHETIC') or
+                not c['bundle']['version'].upper().startswith('SYNTHETIC') or
+                not str(s.get('profile_version','')).upper().startswith('SYNTHETIC')):
+                raise PermissionError('架空プロフィールのテスト回だけをやり直せます。')
+            enrol=db.execute('SELECT person_id FROM followup_enrolments WHERE study_id=? AND session_id=?',(s['study_id'],s['id'])).fetchone()
+            if not enrol or str(enrol['person_id']).startswith('archived-test:'):
+                raise ValueError('このテスト回は既にやり直し済みです。同じコードとIDでログインしてください。')
+            person=c['bundle']['aliases'].get(p['label'].strip().upper(),p['label'].strip().upper())
+            invitation=self.invitation(c,person)
+            label=p['label'];entry=s.get('entry_code');study=s['study_id']
+            previous_phase=s['phase']
+            s.update(phase='aborted',deadline=None,test_reset_at=now,interrupted_reason='test_reset')
+            p['token_hash']=seed(secrets.token_urlsafe(32))
+            db.execute('UPDATE sessions SET state=? WHERE code=?',(json.dumps(s,ensure_ascii=False),code))
+            db.execute('UPDATE followup_enrolments SET person_id=? WHERE study_id=? AND session_id=?',('archived-test:'+s['id'],study,s['id']))
+            self.event(db,s,'test_reset',dict(previous_phase=previous_phase,game=s['game'],turn=s['turn'],records_preserved=True),now)
+        result=self.start_followup(study,invitation,label,None,now=now,entry_code=entry,researcher_managed=True)
+        result.update(entry_code=entry,participant_label=label,is_test=True)
+        return result
+
     def save_setup(self,code,token,step,data,now=None):
         now=time.time() if now is None else now
         with self.transaction(code) as (db,s):

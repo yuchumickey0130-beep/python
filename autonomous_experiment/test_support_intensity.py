@@ -46,7 +46,7 @@ class IntensityBoundaryTests(unittest.TestCase):
         common=lambda rows:[m for m in rows if m['group']!='model']
         self.assertEqual(common(rendered['A']),common(rendered['B']))
         self.assertEqual(common(rendered['B']),common(rendered['C']))
-        self.assertEqual({m['id'] for m in rendered['A']},{'NORMAL_OTHER'})
+        self.assertEqual(rendered['A'],[])
         model=lambda rows:{m['id']:m['text'] for m in rows if m['group']=='model'}
         self.assertEqual(model(rendered['B']),model(rendered['C']))
         expected={r['id']:r['text'] for r in self.rules['scenes']}

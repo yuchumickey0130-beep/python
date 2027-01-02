@@ -388,6 +388,7 @@ class Experiment(FollowupMixin):
                 profile_version=s.get('profile_version'),support_rules_version=s.get('rules',{}).get('version'),
                 support_revision=s.get('support_revision'),support_intensity=s.get('support_intensity'),
                 support_guide=(support_identity.identity(s) or {}).get('name') if s['stage']=='main' else None,
+                support_model_name=(support_identity.identity(s) or {}).get('name') if s['stage']=='main' else None,
                 support_condition_name=support_identity.CONDITION_NAMES.get(s.get('support_intensity')),
                 support_guide_revision=s.get('support_guide_revision'),
                 support_intensity_order=s.get('support_intensity_order'),
