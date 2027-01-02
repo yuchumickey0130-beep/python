@@ -58,7 +58,7 @@ def export(source,out):
             raise ValueError('ターン数と公開間隔を確認してください。')
         result.update(intensities=intensities,
             protocol=dict(main_turns=turns,public_gaps=gaps,decision_seconds=cells.get('B134',60),result_seconds=cells.get('B135',30)),
-            intro={cells[f'A{row}']:cells.get(f'D{row}','') for row in range(170,174)},
+            intro={cells[f'A{row}']:cells.get(f'D{row}','') for row in range(170,175) if cells.get(f'A{row}')},
             headings={'model':cells.get('B194') or '💡 過去の選び方からの参考情報'})
     Path(out).write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
     print('Exported',len(scenes),'support scenes to',out)

@@ -185,17 +185,29 @@ def describe(c):
 
 
 def criterion_fact(c,ctx,player):
-    """Only facts needed for this selected, evaluable criterion."""
+    """Report observed information without turning a conditional rule into its inverse."""
     key=c['key']
-    if key=='直前人数':return f"直前の投資人数は{ctx['x']['N']:g}人です。"
-    if key=='直前成否':return {'Success':'直前の投資は成功でした。','Failure':'直前の投資は失敗でした。','Not Invest':'直前の選択は非投資でした。'}[ctx['previous']['result']]
-    if key=='投資履歴':return history_trend(c,ctx['history'])[1]+'。'
-    if key=='公開からの経過':return f"前回の公開から{ctx['age']}ターン経過しています。"
-    if key=='次の公開まで':return f"次の公開まで残り{ctx['x']['D']}ターンです。"
+    if key=='直前人数':return f"直前の投資人数は{ctx['x']['N']:g}人です。" if ctx['previous'] else ''
+    if key=='直前成否':return {'Success':'直前の投資は成功でした。','Failure':'直前の投資は失敗でした。','Not Invest':'直前の選択は非投資でした。'}[ctx['previous']['result']] if ctx['previous'] else ''
+    if key=='投資履歴':
+        if not ctx['history'] or (c.get('method')=='streak' and len(ctx['history'])<c.get('length',3)):return ''
+        return history_trend(c,ctx['history'])[1]+'。'
+    if key=='公開からの経過':
+        if ctx['age'] is None:return ''
+        return '直前のターン終了時に資産情報が公開されました。' if ctx['age']==0 else f"前回の公開から{ctx['age']}ターン経過しています。"
+    if key=='次の公開まで':
+        if ctx['next_publication'] is None:return ''
+        return 'このターンの結果で資産情報が公開されます。' if ctx['x']['D']==0 else f"次の公開まで残り{ctx['x']['D']}ターンです。"
     if key in ('公開順位','公開首位差'):
-        low,high=ctx['bounds']['rank' if key=='公開順位' else 'gap']
-        value=f'{low:g}' if low==high else f'{low:g}〜{high:g}'
-        fact='順位は'+value+'位の範囲です。' if key=='公開順位' else '首位との差は'+value+'ポイントの範囲です。'
+        interval=ctx['bounds']['rank' if key=='公開順位' else 'gap']
+        if interval is None:return ''
+        low,high=interval
+        if key=='公開順位':
+            if ctx['bounds']['rank']==(1,8) and ctx['bounds']['gap']==(0,0):fact='全員同じ資産で、同率１位です。'
+            else:fact=f'あなたの順位は{low:g}位です。' if low==high else f'あなたの順位は{low:g}〜{high:g}位と読み取れます。'
+        else:
+            low,high=math.floor(low),math.ceil(high)
+            fact=f'首位との差は{low:g}ポイントです。' if low==high else f'首位との差は約{low:g}〜{high:g}ポイントです。'
         return f"ターン{player['published_turn']}終了時の公開情報では、"+fact
     return ''
 
@@ -231,14 +243,20 @@ def messages(session,player,history,choice,rt,rules,distribution):
     action=lambda c:1 if c.get('action')=='投資' else 0 if c.get('action')=='非投資' else None
     mismatch=lambda c,a:a is True and action(c) is not None and action(c)!=choice
     entries=[('MAIN',main,m),('SUB',secondary,z)]
+    main_fact=criterion_fact(main,ctx,player);sub_fact=criterion_fact(secondary,ctx,player)
     if m is True and z is True and action(main) is not None and action(secondary) is not None and action(main)!=action(secondary):
         add('C_CONFLICT')
     elif mismatch(main,m) and mismatch(secondary,z):add('C_BOTH')
     else:
         for role,c,applies in entries:
-            if c['key']=='なし' or applies is None:continue
-            name='C_'+role+('_OUTSIDE' if applies is False else '_CHECK' if action(c) is None else '' if mismatch(c,applies) else '_MATCH')
-            add(name);facts[name]=criterion_fact(c,ctx,player)
+            fact=main_fact if role=='MAIN' else sub_fact
+            if c['key']=='なし' or not fact:continue
+            # A threshold selects when to compare choices, never a converse rule.
+            # Checking information means showing that information, not asking
+            # the participant to go and find it elsewhere.
+            name='C_'+role+('_INFO' if applies is not True or action(c) is None else '' if mismatch(c,applies) else '_MATCH')
+            add(name)
+            if not name.endswith('_INFO'):facts[name]=fact
     if 'C_CONFLICT' in ids or 'C_BOTH' in ids:
         combined=''.join(dict.fromkeys(criterion_fact(c,ctx,player) for _,c,a in entries if a is True))
         facts[ids[0]]=combined
@@ -260,13 +278,12 @@ def messages(session,player,history,choice,rt,rules,distribution):
         elif hold_success<target:add('GOAL_NEED')
         else:add('GOAL_OPTIONS')
         fields.update(目標額=round(target),非投資到達=round(hold))
-    if goal in ('１位','上位４位','最下位回避'):
-        inside=None
-        if goal=='最下位回避':inside=None if bounds['bottom'] is None else not bounds['bottom']
-        elif bounds['rank']:
-            threshold=1 if goal=='１位' else 4
-            low,high=bounds['rank'];inside=True if high<=threshold else False if low>threshold else None
-        if inside is not None:add('RANK_INSIDE' if inside else 'RANK_OUTSIDE')
+    if goal in ('１位','上位４位','最下位回避') and bounds['rank'] is not None:
+        rank_fact=criterion_fact({'key':'公開順位'},ctx,player)
+        gap_fact=criterion_fact({'key':'公開首位差'},ctx,player)
+        prefix=f"ターン{player['published_turn']}終了時の公開情報では、"
+        fields['順位目標の事実']=rank_fact+(gap_fact[len(prefix):] if gap_fact.startswith(prefix) else gap_fact)
+        add('RANK_INFO')
     if goal=='最大罰金' and session.get('fine_enabled',True):
         n=sum(r['executed_choice']==1 for r in history);k=n+choice;budget=setting['budget']
         before=80*n;after=80*k
@@ -283,7 +300,10 @@ def messages(session,player,history,choice,rt,rules,distribution):
     # change the criterion/goal checks shared by all support conditions.
     if 'intensities' in rules:
         for name in model_notifications(session,prediction_state(session,player,history,distribution),choice,rules):add(name)
-    fields.update(主基準=describe(main),副基準=describe(secondary),直前人数=x['N'],公開経過=age,
+    fields.update(主基準=describe(main),副基準=describe(secondary),主基準の事実=main_fact,副基準の事実=sub_fact,
+                  主基準の行動={1:'投資する',0:'投資しない',None:'その情報を確認する'}[action(main)],
+                  副基準の行動={1:'投資する',0:'投資しない',None:'その情報を確認する'}[action(secondary)],
+                  今回の選択='投資する' if choice else '投資しない',直前人数=x['N'],公開経過=age,
                   今回非投資=round(wealth*1.1),今回成功=round(wealth*1.16),今回失敗=round(wealth))
     texts={row['id']:row['text'] for row in rules['scenes']}
     result=[]

@@ -64,6 +64,16 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert.equal(goalRequest.data.goal.goal,'１位');assert(!('main' in goalRequest.data.goal));
  const boundary=mount({...active,phase:'practice_finished',criteria_editable:true});
  assert(boundary.includes('練習の前後・ゲーム間のみ'));assert(!boundary.includes('基準値'));assert(!boundary.includes('>比較<'));
+ assert(boundary.includes('ゲームごとに目標を変えてみませんか'));assert(boundary.includes('変更は任意'));
+ assert(boundary.includes('同じ目標を続けても構いません'));
+ assert(!ui.panel(active).includes('goal-invitation'));
+ assert(ui.panel({...active,phase:'break',game:2}).includes('goal-invitation'));
+ assert(ui.panel({...active,phase:'game_setup',game:3}).includes('goal-invitation'));
+ assert(!ui.panel({...active,phase:'followup_games_finished',game:3}).includes('goal-invitation'));
+ assert(boundary.includes('人数や順位などの事実をお伝えします'));
+ assert(boundary.includes('条件に当てはまらないときの選び方は自由'));
+ const customInvitation=ui.panel({...active,phase:'break',game:1,support_intro:{GAME_GOAL:'編集した目標変更の案内'}});
+ assert(customInvitation.includes('編集した目標変更の案内'));
  elements.get('edit-main-key').value='公開順位';elements.get('edit-main-key').onchange();
  elements.get('edit-main-threshold').value='5';elements.get('edit-main-operator').value='以上';
  assert.equal(elements.get('edit-main-lead').textContent,'公開時点の順位が');

@@ -16,7 +16,7 @@ window.followupUI=(()=>{
   function criterion(prefix,value={key:'なし'},recommended=false){
     return `<fieldset style="border:1px solid #e6e9ef;border-radius:8px;padding:12px;margin-bottom:16px"><legend>${prefix.endsWith('main')?'主基準':'副基準'}${recommended?'：おすすめ（変更可）':''}</legend>
       <label>何を参考に選びたいですか？${select(prefix+'-key',criteria,value.key,criterionLabels)}</label>
-      <p class="caption">下の文の枠を変えて、「どんなときに、どうしたいか」を決めてください。「その情報を確認する」なら、投資するかどうかはその場で考えられます。</p>
+      <p class="caption">下の文の枠を変えて、「どんなときに、どうしたいか」を決めてください。「その情報を確認する」なら、支援が人数や順位などの事実をお伝えします。条件に当てはまらないときの選び方は自由です。</p>
       <div id="${prefix}-history-method"><label>履歴の見方${select(prefix+'-method',['直近の連続回数','累積投資率80％以上／20％以下'],value.method==='rate'?'累積投資率80％以上／20％以下':'直近の連続回数')}</label></div>
       <div class="criterion-sentence">
         <div id="${prefix}-numeric"><span id="${prefix}-lead"></span>${sentenceNumber(prefix+'-threshold',value.threshold??4,0,100000)}<span id="${prefix}-unit"></span>${select(prefix+'-operator',['以上','以下'],value.operator||'以上')}<span>なら、</span></div>
@@ -132,7 +132,9 @@ window.followupUI=(()=>{
   function panel(s){
     if(!s.study_id||s.study_kind==='collection'||(!s.goal_editable&&!s.criteria_editable))return '';
     const value=s.pending_support_settings||s.support_settings;
-    const goal=s.goal_editable?`<section class="goal-editor"><h4>目標はゲーム中も変更できます</h4><p class="caption">選び直したら「目標を保存する」を押してください。判断中は今回の支援から、結果表示中は次の判断から反映します。制限時間は延長されません。</p><form id="goal-form">${goalFields('goal-edit',s.support_settings,s.fine_enabled!==false)}<button type="submit">目標を保存する</button></form></section>`:'';
+    const boundary=s.phase==='practice_finished'||s.phase==='game_setup'||(s.phase==='break'&&s.game<3);
+    const invitation=boundary?`<p class="goal-invitation">${esc(s.support_intro?.GAME_GOAL||'いろいろな目標で支援を試せるよう、ゲームごとに目標を変えてみませんか？ 変更は任意です。同じ目標を続けても構いません。')}</p>`:'';
+    const goal=s.goal_editable?`<section class="goal-editor"><h4>目標はゲーム中も変更できます</h4>${invitation}<p class="caption">選び直したら「目標を保存する」を押してください。判断中は今回の支援から、結果表示中は次の判断から反映します。制限時間は延長されません。</p><form id="goal-form">${goalFields('goal-edit',s.support_settings,s.fine_enabled!==false)}<button type="submit">目標を保存する</button></form></section>`:'';
     const criteriaPanel=s.criteria_editable?`<details id="criteria-editor"><summary>主・副基準を変更する（練習の前後・ゲーム間のみ）</summary><p>下の文を変更して保存すると、次の判断から使います。変更せず、そのまま始めることもできます。</p><form id="criteria-form">${criterion('edit-main',value.main)}${criterion('edit-secondary',value.secondary)}<button type="submit">判断基準を保存する</button></form></details>`:'<p class="caption">主・副基準はこのゲーム中は変更できません。練習後・各ゲーム終了後の画面で変更できます。</p>';
     return goal+criteriaPanel+'<p id="settings-save-status" class="success" role="status" hidden></p>';
   }

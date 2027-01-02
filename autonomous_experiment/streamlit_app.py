@@ -14,7 +14,7 @@ from streamlit_bridge import dispatch_message
 from runtime_config import read_support_rules,read_profile_bundle
 
 st.set_page_config(page_title='反復投資実験',layout='centered')
-APP_BUILD='criteria-goal-focused-test-reset-20270102.2'
+APP_BUILD='conditional-facts-and-goal-progress-20270102.3'
 
 
 @st.cache_resource
