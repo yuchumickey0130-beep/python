@@ -10,6 +10,7 @@ GROUPS={'C':'criterion','N':'number','SF':'outcome','PUBLIC':'public','TIME':'ti
 HEADINGS={'criterion':'🧭 判断基準','number':'👥 直前の投資人数','outcome':'📋 直前の結果',
           'public':'📊 公開情報','time':'⏱ 判断時間','history':'📋 選択の履歴',
           'goal':'🎯 目標','model':'💡 過去の選び方からの参考情報'}
+HEADINGS['time']='⏱ 時間の使い方'
 
 
 def prediction_state(session,player,history,distribution):
@@ -98,40 +99,52 @@ def validate_settings(value):
 
 def public_bounds(player,distribution):
     values=player.get('published')
-    if values is None:return dict(rank=None,gap=None,bottom=None,fourth_margin=None)
+    if values is None:return dict(rank=None,gap=None,bottom=None,fourth_margin=None,rank_margins={})
     own=values[player['number']-1]
     bins=distribution(values)['bins']
-    if not bins:return dict(rank=(1,8),gap=(0,0),bottom=True,fourth_margin=(0,0))
-    origin=min(values)
+    if not bins:return dict(rank=(1,8),gap=(0,0),bottom=True,fourth_margin=(0,0),rank_margins={k:(0,0) for k in range(1,9)})
+    origin=bins[0]['left']  # The histogram's published minimum-value origin.
     index=min(len(bins)-1,int((own-origin)/5))
     above=sum(b['count'] for b in bins[index+1:])
     rank=(1+above,above+bins[index]['count'])
     gap=(max(0,bins[-1]['left']-own),max(0,bins[-1]['left']+5-own))
-    below=sum(b['count'] for b in bins[:index])
-    # Exact lowest status only if the histogram and own point make it certain.
-    bottom=False if below else True if index==0 and own==origin else None
-    cumulative=0
+    bottom=own==origin
+    cumulative=0;margins={}
     for bar in reversed(bins):
+        for k in range(cumulative+1,cumulative+bar['count']+1):margins[k]=(own-(bar['left']+5),own-bar['left'])
         cumulative+=bar['count']
-        if cumulative>=4:
-            # Locate the fourth-largest value's visible bin, not its hidden value.
-            fourth_margin=(own-(bar['left']+5),own-bar['left'])
-            break
-    if rank==(4,4):fourth_margin=(0,0)  # The fourth person is certainly the participant.
-    return dict(rank=rank,gap=gap,bottom=bottom,fourth_margin=fourth_margin)
+    if rank[0]==rank[1]:margins[rank[0]]=(0,0)
+    margins[8]=(own-origin,own-origin)
+    return dict(rank=rank,gap=gap,bottom=bottom,fourth_margin=margins[4],rank_margins=margins)
 
 
-def fourth_margin_fact(bounds):
-    margin=bounds.get('fourth_margin')
+def margin_fact(margin,label):
     if margin is None:return ''
     low,high=map(float,margin)
-    if low==high==0:return '上位４位のボーダーと同じ資産です。'
+    if low==high==0:return label+'と同額です。'
     lo,hi=math.floor(low),math.ceil(high)
     if low>=0:
-        return f'上位４位のボーダーを約{lo}〜{hi}ポイント上回っています。' if lo>0 else f'上位４位のボーダー以上で、差は約{hi}ポイント以内です。'
+        if lo==hi:return f'{label}を約{lo}ポイント上回っています。'
+        return f'{label}を約{lo}〜{hi}ポイント上回っています。' if lo>0 else f'{label}以上で、差は約{hi}ポイント以内です。'
     if high<=0:
-        return f'上位４位のボーダーまで、あと約{-hi}〜{-lo}ポイントです。' if hi<0 else f'上位４位のボーダー以下で、差は約{-lo}ポイント以内です。'
-    return f'上位４位のボーダーとの差は、約{-lo}ポイント下〜約{hi}ポイント上の範囲です。'
+        if lo==hi:return f'{label}まで、あと約{-lo}ポイントです。'
+        return f'{label}まで、あと約{-hi}〜{-lo}ポイントです。' if hi<0 else f'{label}以下で、差は約{-lo}ポイント以内です。'
+    return f'{label}との差は、約{-lo}ポイント下〜約{hi}ポイント上の範囲です。'
+
+
+def fourth_margin_fact(bounds):return margin_fact(bounds.get('fourth_margin'),'上位４位のボーダー')
+
+
+def rank_comparison(goal,bounds):
+    if goal=='上位４位':
+        rank=bounds['rank'];tied=rank==(1,8) and bounds['gap']==(0,0)
+        protected=rank is not None and (tied or rank[1]<=4)
+        target,label=(5,'５位相当の資産') if protected else (4,'上位４位のボーダー')
+        return margin_fact(bounds['rank_margins'].get(target),label),('４位・５位の目安' if rank is None else label)
+    if goal=='最下位回避':
+        target,label=(7,'７位相当の資産') if bounds['bottom'] is True else (8,'最下位の資産')
+        return margin_fact(bounds['rank_margins'].get(target),label),('最下位・７位の目安' if bounds['rank'] is None else label)
+    return None,'首位'
 
 
 def features(session,player,history,distribution):
@@ -250,6 +263,36 @@ def rt_state(session,player,history,rt,settings=None):
     return direction,streak
 
 
+def ct_state(history,settings=None,schedule=None):
+    """Compare each completed review only with earlier reviews of its public condition."""
+    settings=settings or {}
+    start=settings.get('結果確認時間のカウント開始',settings.get('時間のカウント開始',4))
+    absolute=settings.get('結果確認時間差の絶対基準（秒）',settings.get('時間差の絶対基準（秒）',1))
+    relative=settings.get('結果確認時間差の相対基準',settings.get('時間差の相対基準',.1))
+    prior={'HIGH':[],'LOW':[]};states=[]
+    for row in history:
+        value=row.get('result_review_time');visibility=row.get('visibility_condition');period=row.get('period')
+        if visibility not in prior and schedule is not None:visibility='HIGH' if period in schedule else 'LOW'
+        valid=(type(period) is int and type(value) in (int,float) and math.isfinite(value) and value>=0 and visibility in prior
+               and not row.get('result_timing_interrupted',row.get('timing_interrupted'))
+               and row.get('result_exit_source') not in ('timeout','automatic','auto'))
+        mean=sum(prior[visibility])/len(prior[visibility]) if visibility in prior and prior[visibility] else None
+        direction=None
+        if valid and mean is not None and period>=start and abs(value-mean)>=max(absolute,relative*mean):
+            direction='short' if value<mean else 'long'
+        states.append(dict(direction=direction,value=value if valid else None,mean=mean,period=period))
+        if valid:prior[visibility].append(value)
+    if not states:return dict(direction=None,streak=0,value=None,mean=None,period=None)
+    current=dict(states[-1]);streak=0
+    if current['direction']:
+        expected=current['period']
+        for row in reversed(states):
+            if row['period']!=expected or row['direction']!=current['direction']:break
+            streak+=1;expected-=1
+    current['streak']=streak
+    return current
+
+
 def messages(session,player,history,choice,rt,rules,distribution):
     constants=rules.get('settings',{})
     practice=session.get('stage')=='practice'
@@ -287,7 +330,19 @@ def messages(session,player,history,choice,rt,rules,distribution):
         if not practice and session['turn']>=constants.get('モデル通知の開始ターン',4) and predicted<=constants.get('投資予測の下限',.2) and choice==1:add('MODEL_LOW')
         if not practice and session['turn']>=constants.get('モデル通知の開始ターン',4) and predicted>=constants.get('投資予測の上限',.8) and choice==0:add('MODEL_HIGH')
     direction,streak=rt_state(session,player,history,rt,constants)
-    # Timing remains recorded for analysis, without an independent advice card.
+    if not practice and session['turn']>=constants.get('時間通知の最短ターン',6) and streak>=constants.get('時間の連続回数',3):
+        flag='短時間の継続を通知' if direction=='short' else '長時間の継続を通知'
+        if direction and constants.get(flag)=='はい':
+            add('TIME_SHORT' if direction=='short' else 'TIME_LONG')
+            fresh=player.get('published_turn')==session['turn']-1
+            past=[r['response_time'] for r in history if r.get('fresh_public_before')==fresh and r.get('response_time') is not None
+                  and not r.get('decision_timing_interrupted',r.get('timing_interrupted'))]
+            fields.update(時間連続回数=constants.get('時間の連続回数',3),今回判断時間=f'{rt:.1f}',判断平均時間=f'{sum(past)/len(past):.1f}')
+    ct=ct_state(history,constants,player.get('schedule'))
+    ct_required=constants.get('結果確認時間の連続回数',constants.get('時間の連続回数',3))
+    if not practice and constants.get('結果確認時間の通知')=='はい' and ct['period']==session['turn']-1 and ct['direction'] and ct['streak']>=ct_required:
+        add('TIME_CT_SHORT' if ct['direction']=='short' else 'TIME_CT_LONG')
+        fields.update(結果確認連続回数=ct_required,直前結果確認時間=f"{ct['value']:.1f}",結果確認平均時間=f"{ct['mean']:.1f}")
     wealth=player['wealth'];remaining=(session.get('practice_turns',3) if practice else session.get('main_turns',16))-session['turn']
     target=setting['target'];goal=setting['goal']
     if goal=='到達資産':
@@ -302,11 +357,12 @@ def messages(session,player,history,choice,rt,rules,distribution):
     if goal in ('１位','上位４位','最下位回避'):
         goal_name={'１位':'１位になる','上位４位':'上位４位に入る','最下位回避':'最下位を避ける'}[goal]
         rank_fact=criterion_fact({'key':'公開順位'},ctx,player)
-        gap_fact=fourth_margin_fact(bounds) if goal=='上位４位' else criterion_fact({'key':'公開首位差'},ctx,player)
+        gap_fact,comparison_label=rank_comparison(goal,bounds)
+        if gap_fact is None:gap_fact=criterion_fact({'key':'公開首位差'},ctx,player)
         prefix=f"ターン{player['published_turn']}終了時の公開情報では、"
         fields['順位目標の事実']=rank_fact+(gap_fact[len(prefix):] if gap_fact.startswith(prefix) else gap_fact)
         fields.update(順位目標の名前=goal_name,
-            順位目標の比較先='上位４位のボーダー' if goal=='上位４位' else '首位',
+            順位目標の比較先=comparison_label,
             順位目標の判定内容={'１位':'１位になっている','上位４位':'上位４位に入っている','最下位回避':'最下位を避けられている'}[goal],
             順位目標の達成状況={'１位':'１位です','上位４位':'上位４位に入っています','最下位回避':'最下位を避けられています'}[goal],
             順位目標の未達状況={'１位':'目標の１位にはまだ届いていません','上位４位':'まだ上位４位には入っていません','最下位回避':'最も資産が少ない位置にいます'}[goal])

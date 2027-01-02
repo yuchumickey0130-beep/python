@@ -94,6 +94,8 @@ class FocusedSupportTests(unittest.TestCase):
             self.assertIn('ターン1終了時',rows[0]['text']);self.assertIn('順位は8位',rows[0]['text'])
             if goal=='上位４位':
                 self.assertIn('40〜45ポイント',rows[0]['text']);self.assertNotIn('首位',rows[0]['text'])
+            elif goal=='最下位回避':
+                self.assertIn('７位相当の資産まで、あと約10〜15ポイント',rows[0]['text']);self.assertNotIn('首位',rows[0]['text'])
             else:self.assertIn('65〜70ポイント',rows[0]['text'])
             for phrase in ('目標の範囲','非投資なら','投資成功なら','失敗なら'):self.assertNotIn(phrase,rows[0]['text'])
 
@@ -144,11 +146,11 @@ class FocusedSupportTests(unittest.TestCase):
         self.p.update(published=[500,510,520,530,540,550,560,570],published_turn=1)
         self.assertIn('まだ届いていません',self.messages()[0]['text'])
 
-    def test_fourth_place_margin_reports_above_below_and_exact_border(self):
+    def test_top_four_switches_between_fourth_and_fifth_position(self):
         self.s['support_settings'].update(goal='上位４位',main={'key':'なし'},secondary={'key':'なし'})
-        cases=[([600,500,510,520,530,540,550,560],'55〜60ポイント上回'),
+        cases=[([600,500,510,520,530,540,550,560],'５位相当の資産を約65〜70ポイント上回'),
                ([500,510,520,530,540,550,560,570],'あと約40〜45ポイント'),
-               ([540,500,510,520,530,550,560,570],'ボーダーと同じ資産')]
+               ([540,500,510,520,530,550,560,570],'５位相当の資産を約5〜10ポイント上回')]
         for values,phrase in cases:
             self.p.update(published=values,published_turn=1,wealth=999)
             with self.subTest(values=values):
@@ -165,7 +167,19 @@ class FocusedSupportTests(unittest.TestCase):
     def test_top_four_waits_for_its_own_border_not_the_leader(self):
         self.s['support_settings'].update(goal='上位４位',main={'key':'なし'},secondary={'key':'なし'})
         text=''.join(r['text'] for r in self.messages())
-        self.assertIn('上位４位のボーダー',text);self.assertNotIn('首位',text)
+        self.assertIn('４位・５位の目安',text);self.assertNotIn('首位',text)
+
+    def test_lowest_avoidance_compares_to_minimum_or_seventh_without_hidden_precision(self):
+        self.s['support_settings'].update(goal='最下位回避',main={'key':'なし'},secondary={'key':'なし'})
+        self.p.update(published=[600,500,510,520,530,540,550,560],published_turn=1)
+        self.assertIn('最下位の資産を約100ポイント上回',self.messages()[0]['text'])
+        self.p['published']=[500,511,521,531,541,551,561,571]
+        first=self.messages()
+        self.assertIn('７位相当の資産まで、あと約10〜15ポイント',first[0]['text'])
+        self.p['published']=[500,514,521,531,541,551,561,571]
+        self.assertEqual(self.messages(),first)
+        self.p['published']=[500]*8
+        self.assertIn('７位相当の資産と同額',self.messages()[0]['text'])
 
 
 if __name__=='__main__':unittest.main()

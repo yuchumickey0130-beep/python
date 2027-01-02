@@ -110,7 +110,7 @@ window.followupUI=(()=>{
     return '';
   }
   function advice(s){
-    const messages=(s.support_messages||[]).filter(m=>['criterion','goal','model'].includes(m.group)&&!['C_UNKNOWN','NORMAL_OTHER','RANK_PENDING'].includes(m.id));
+    const messages=(s.support_messages||[]).filter(m=>['criterion','goal','model','time'].includes(m.group)&&!['C_UNKNOWN','NORMAL_OTHER','RANK_PENDING'].includes(m.id));
     if(!s.support_revision)return messages.length?'<div aria-live="polite">'+messages.map(m=>`<p data-support-id="${esc(m.id)}">${esc(m.text)}</p>`).join('')+'</div>':'';
     const groups=new Map();for(const m of messages){if(!groups.has(m.group))groups.set(m.group,[]);groups.get(m.group).push(m);}
     return messages.length?'<div aria-live="polite">'+[...groups].map(([group,rows])=>`<section data-support-group="${esc(group)}"><h4 style="margin:14px 0 6px">${esc(s.support_headings?.[group]||'参考情報')}</h4>${rows.map(m=>`<p data-support-id="${esc(m.id)}">${esc(m.text)}</p>`).join('')}</section>`).join('')+'</div>':'';

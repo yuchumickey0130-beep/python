@@ -51,7 +51,7 @@ class SupportTests(unittest.TestCase):
         self.history += [dict(self.history[-1],period=i) for i in (4,5)]
         self.assertEqual(support.rt_state(self.state,self.player,self.history,9.1),(None,0))
         self.assertEqual(support.rt_state(self.state,self.player,self.history,9)[0],'short')
-        self.assertNotIn('TIME_SHORT',{m['id'] for m in support.messages(self.state,self.player,self.history,1,9,self.rules,Experiment.distribution)[0]})
+        self.assertIn('TIME_SHORT',{m['id'] for m in support.messages(self.state,self.player,self.history,1,9,self.rules,Experiment.distribution)[0]})
         self.state['timing_interrupted']=True
         self.assertEqual(support.rt_state(self.state,self.player,self.history,5),(None,0))
 

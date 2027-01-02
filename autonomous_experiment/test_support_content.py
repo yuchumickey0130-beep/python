@@ -27,6 +27,8 @@ class SupportContentMigrationTests(unittest.TestCase):
             last=json.loads(db.execute('SELECT record FROM logs WHERE session_id=? AND player_id=? ORDER BY turn DESC',(sid,p['id'])).fetchone()[0])
             s['support_settings']['secondary']['result']='成功' if last['result']=='Success' else '失敗'
             s['rules']['version']='legacy-frozen-content'
+            s['rules']['settings']['結果確認時間の通知']='いいえ'
+            s['rules']['settings']['短時間の継続を通知']='いいえ'
             s['rules']['scenes']=[r for r in s['rules']['scenes'] if not r['id'].endswith('_INFO') and not r['id'].startswith('RANK_')]
             for scene in s['rules']['scenes']:
                 if scene['id'].startswith('MODEL_'):scene['text']='frozen-model-text'
@@ -43,6 +45,9 @@ class SupportContentMigrationTests(unittest.TestCase):
             for field in ('main_turns','public_gaps','durations','support_intensity_order','deadline','choices'):
                 if field!='choices':self.assertEqual(s[field],old[field])
             self.assertTrue(all(r['text']=='frozen-model-text' for r in s['rules']['scenes'] if r['id'].startswith('MODEL_')))
+            self.assertEqual(s['rules']['settings']['結果確認時間の通知'],'はい')
+            self.assertEqual(s['rules']['settings']['短時間の継続を通知'],'はい')
+            self.assertTrue(any(r['id']=='TIME_CT_SHORT' for r in s['rules']['scenes']))
             pending=s['tentative_choices'][next(p['id'] for p in s['players'] if not p['bot'])]
             self.assertEqual(pending['choice'],0);self.assertEqual(pending['first_rt'],1)
             self.assertIn('+content-',s['rules']['version'])

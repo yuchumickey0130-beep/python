@@ -37,6 +37,7 @@ def export(source,out):
     settings={cells.get(f'A{r}'):cells.get(f'B{r}') for r in range(134,158) if cells.get(f'A{r}')}
     settings['モデル通知の開始ターン']=cells.get('B138',4)
     settings['ルール支援の開始ターン']=1
+    if cells.get('A209')=='結果確認時間の通知':settings['結果確認時間の通知']=cells.get('B209','いいえ')
     result=dict(version='rulebook-'+hashlib.sha256(Path(source).read_bytes()).hexdigest()[:12],
         criteria=[cells.get(f'A{r}') for r in range(7,15)],goals=[cells.get(f'A{r}') for r in range(20,26)],
         settings=settings,scenes=scenes)

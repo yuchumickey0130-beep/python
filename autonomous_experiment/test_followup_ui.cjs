@@ -154,6 +154,8 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert(!firstIntro.includes('500ポイントなら'));assert(!firstIntro.includes('今回の成功抽選'));
  const filtered=ui.advice({...named,support_messages:[{id:'N_PAST',group:'number',text:'重複した人数'},{id:'PUBLIC_NONE',group:'public',text:'不明な公開情報'},{id:'C_UNKNOWN',group:'criterion',text:'全基準不明'},{id:'C_MAIN_MATCH',group:'criterion',text:'主基準に沿う'}]});
  assert(!filtered.includes('重複した人数'));assert(!filtered.includes('不明な公開情報'));assert(!filtered.includes('全基準不明'));assert(filtered.includes('主基準に沿う'));
+ const timed=ui.advice({...named,support_messages:[{id:'TIME_CT_SHORT',group:'time',text:'直前の結果確認は約６秒です。'}]});
+ assert(timed.includes('直前の結果確認は約６秒です。'));
  const configuredTest=mount({...named,phase:'break',external_surveys:{enabled:true,post_game_confirmed:false,post_game_url:'https://docs.google.com/forms/d/e/SYNTHETIC/viewform',test_bypass:true}});
  assert(configuredTest.includes('はじめ（ゲーム1）のアンケート'));assert(elements.has('survey-bypass'));
  elements.get('survey-bypass').dataset={kind:'post_game'};await elements.get('survey-bypass').onclick();

@@ -63,7 +63,9 @@ class FollowupMixin:
         latest=self.support_rules or {}
         if not latest.get('scenes'):return 0
         now=time.time() if now is None else now
-        prefixes=('C_','GOAL_','RANK_','BUDGET_')
+        prefixes=('C_','GOAL_','RANK_','BUDGET_','TIME_')
+        timing_keys=('短時間の継続を通知','長時間の継続を通知','時間のカウント開始','時間の連続回数','時間差の絶対基準（秒）','時間差の相対基準','時間通知の最短ターン',
+                     '結果確認時間の通知','結果確認時間のカウント開始','結果確認時間の連続回数','結果確認時間差の絶対基準（秒）','結果確認時間差の相対基準')
         common=[copy.deepcopy(r) for r in latest['scenes'] if r['id'].startswith(prefixes)]
         changed=0
         with self.connection() as db:
@@ -77,13 +79,17 @@ class FollowupMixin:
                 if (old.get('content_revision',old.get('version'))==latest['version'] and
                     {r['id']:r for r in old_common}=={r['id']:r for r in common} and
                     old.get('intro',{}).get('GAME_GOAL')==latest.get('intro',{}).get('GAME_GOAL') and
-                    old.get('asset_targets')==latest.get('asset_targets')):continue
+                    old.get('asset_targets')==latest.get('asset_targets') and
+                    all(old.get('settings',{}).get(k)==latest.get('settings',{}).get(k) for k in timing_keys)):continue
                 previous=old.get('version')
                 s['support_protocol_rules_version']=s.get('support_protocol_rules_version') or previous or 'legacy-support'
                 revised=copy.deepcopy(old)
                 revised['scenes']=[r for r in revised.get('scenes',[]) if not r['id'].startswith(prefixes)]+copy.deepcopy(common)
                 revised.setdefault('intro',{})['GAME_GOAL']=latest.get('intro',{}).get('GAME_GOAL','')
                 if 'asset_targets' in latest:revised['asset_targets']=copy.deepcopy(latest['asset_targets'])
+                previous_timing={k:old.get('settings',{}).get(k) for k in timing_keys}
+                for k in timing_keys:
+                    if k in latest.get('settings',{}):revised.setdefault('settings',{})[k]=latest['settings'][k]
                 revised.update(content_revision=latest['version'],version=s['support_protocol_rules_version']+'+content-'+latest['version'].removeprefix('rulebook-'))
                 s['rules']=revised
                 for p in s['players']:
@@ -95,7 +101,7 @@ class FollowupMixin:
                         s['offered_groups']=sorted(set(s.get('offered_groups',[]))|{m['group'] for m in messages})
                 self.event(db,s,'support_content_updated',dict(previous_version=previous,version=revised['version'],
                     content_source=latest['version'],stage=s['stage'],game=s['game'],turn=s['turn'],phase=s['phase'],
-                    past_records_unchanged=True,protocol_unchanged=True,previous_common_scenes=old_common),now)
+                    past_records_unchanged=True,protocol_unchanged=True,previous_common_scenes=old_common,previous_timing_notification_settings=previous_timing),now)
                 db.execute('UPDATE sessions SET state=? WHERE code=?',(json.dumps(s,ensure_ascii=False),s['code']))
                 changed+=1
         return changed
