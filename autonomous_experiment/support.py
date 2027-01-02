@@ -98,10 +98,10 @@ def validate_settings(value):
 
 def public_bounds(player,distribution):
     values=player.get('published')
-    if values is None:return dict(rank=None,gap=None,bottom=None)
+    if values is None:return dict(rank=None,gap=None,bottom=None,fourth_margin=None)
     own=values[player['number']-1]
     bins=distribution(values)['bins']
-    if not bins:return dict(rank=(1,8),gap=(0,0),bottom=True)
+    if not bins:return dict(rank=(1,8),gap=(0,0),bottom=True,fourth_margin=(0,0))
     origin=min(values)
     index=min(len(bins)-1,int((own-origin)/5))
     above=sum(b['count'] for b in bins[index+1:])
@@ -110,7 +110,28 @@ def public_bounds(player,distribution):
     below=sum(b['count'] for b in bins[:index])
     # Exact lowest status only if the histogram and own point make it certain.
     bottom=False if below else True if index==0 and own==origin else None
-    return dict(rank=rank,gap=gap,bottom=bottom)
+    cumulative=0
+    for bar in reversed(bins):
+        cumulative+=bar['count']
+        if cumulative>=4:
+            # Locate the fourth-largest value's visible bin, not its hidden value.
+            fourth_margin=(own-(bar['left']+5),own-bar['left'])
+            break
+    if rank==(4,4):fourth_margin=(0,0)  # The fourth person is certainly the participant.
+    return dict(rank=rank,gap=gap,bottom=bottom,fourth_margin=fourth_margin)
+
+
+def fourth_margin_fact(bounds):
+    margin=bounds.get('fourth_margin')
+    if margin is None:return ''
+    low,high=map(float,margin)
+    if low==high==0:return '上位４位のボーダーと同じ資産です。'
+    lo,hi=math.floor(low),math.ceil(high)
+    if low>=0:
+        return f'上位４位のボーダーを約{lo}〜{hi}ポイント上回っています。' if lo>0 else f'上位４位のボーダー以上で、差は約{hi}ポイント以内です。'
+    if high<=0:
+        return f'上位４位のボーダーまで、あと約{-hi}〜{-lo}ポイントです。' if hi<0 else f'上位４位のボーダー以下で、差は約{-lo}ポイント以内です。'
+    return f'上位４位のボーダーとの差は、約{-lo}ポイント下〜約{hi}ポイント上の範囲です。'
 
 
 def features(session,player,history,distribution):
@@ -281,10 +302,11 @@ def messages(session,player,history,choice,rt,rules,distribution):
     if goal in ('１位','上位４位','最下位回避'):
         goal_name={'１位':'１位になる','上位４位':'上位４位に入る','最下位回避':'最下位を避ける'}[goal]
         rank_fact=criterion_fact({'key':'公開順位'},ctx,player)
-        gap_fact=criterion_fact({'key':'公開首位差'},ctx,player)
+        gap_fact=fourth_margin_fact(bounds) if goal=='上位４位' else criterion_fact({'key':'公開首位差'},ctx,player)
         prefix=f"ターン{player['published_turn']}終了時の公開情報では、"
         fields['順位目標の事実']=rank_fact+(gap_fact[len(prefix):] if gap_fact.startswith(prefix) else gap_fact)
         fields.update(順位目標の名前=goal_name,
+            順位目標の比較先='上位４位のボーダー' if goal=='上位４位' else '首位',
             順位目標の判定内容={'１位':'１位になっている','上位４位':'上位４位に入っている','最下位回避':'最下位を避けられている'}[goal],
             順位目標の達成状況={'１位':'１位です','上位４位':'上位４位に入っています','最下位回避':'最下位を避けられています'}[goal],
             順位目標の未達状況={'１位':'目標の１位にはまだ届いていません','上位４位':'まだ上位４位には入っていません','最下位回避':'最も資産が少ない位置にいます'}[goal])

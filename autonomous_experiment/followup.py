@@ -74,13 +74,16 @@ class FollowupMixin:
                 if not s.get('study_id') or s.get('study_kind')=='collection' or s['phase'] in ('aborted','finished','followup_games_finished'):continue
                 old=s.get('rules',{})
                 old_common=[r for r in old.get('scenes',[]) if r['id'].startswith(prefixes)]
-                if ({r['id']:r for r in old_common}=={r['id']:r for r in common} and
-                    old.get('intro',{}).get('GAME_GOAL')==latest.get('intro',{}).get('GAME_GOAL')):continue
+                if (old.get('content_revision',old.get('version'))==latest['version'] and
+                    {r['id']:r for r in old_common}=={r['id']:r for r in common} and
+                    old.get('intro',{}).get('GAME_GOAL')==latest.get('intro',{}).get('GAME_GOAL') and
+                    old.get('asset_targets')==latest.get('asset_targets')):continue
                 previous=old.get('version')
                 s['support_protocol_rules_version']=s.get('support_protocol_rules_version') or previous or 'legacy-support'
                 revised=copy.deepcopy(old)
                 revised['scenes']=[r for r in revised.get('scenes',[]) if not r['id'].startswith(prefixes)]+copy.deepcopy(common)
                 revised.setdefault('intro',{})['GAME_GOAL']=latest.get('intro',{}).get('GAME_GOAL','')
+                if 'asset_targets' in latest:revised['asset_targets']=copy.deepcopy(latest['asset_targets'])
                 revised.update(content_revision=latest['version'],version=s['support_protocol_rules_version']+'+content-'+latest['version'].removeprefix('rulebook-'))
                 s['rules']=revised
                 for p in s['players']:
@@ -685,7 +688,7 @@ class FollowupMixin:
                 pair=TRAIT_TEXT[c['factor']]
                 candidates.append(dict(factor=c['factor'],text='過去のモデルでは、'+pair[0 if c['direction']>0 else 1]+'が候補として見られました。'))
         return dict(study_id=s['study_id'],entry_code=s.get('entry_code'),study_kind=s.get('study_kind','support'),is_test=s.get('is_test',False),fine_enabled=s.get('fine_enabled',True),
-            support_revision=s.get('support_revision'),support_intro=s.get('rules',{}).get('intro',{}),
+            support_revision=s.get('support_revision'),support_intro=s.get('rules',{}).get('intro',{}),asset_targets=s.get('rules',{}).get('asset_targets'),
             support_guide=support_identity.identity(s) if s.get('stage')!='practice' else None,
             support_guides=[support_identity.identity(s,g) for g in range(1,4)] if s.get('support_revision') and s.get('study_kind')!='collection' else [],
             next_support_guide=support_identity.identity(s,s['game']+1) if s['phase']=='break' else support_identity.identity(s,1) if s['phase']=='practice_finished' else None,

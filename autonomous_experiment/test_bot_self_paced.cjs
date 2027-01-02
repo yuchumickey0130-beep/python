@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const html=fs.readFileSync(__dirname+'/index.html','utf8');
 const script=html.split('<script>')[1].split('</script>')[0];
 const elements=new Map(),requests=[];let dynamic=[],clock=0,bundled=false,scrollCalls=0;
-function element(id){return {id,value:'',checked:false,hidden:false,disabled:false,textContent:'',scrollIntoView(){if(id==='body')scrollCalls++},classList:{toggle(){}},get innerHTML(){return this.html||''},set innerHTML(v){this.html=v;if(id==='body'){
+function element(id){return {id,value:'',dataset:{},checked:false,hidden:false,disabled:false,textContent:'',scrollIntoView(){if(id==='body')scrollCalls++},classList:{toggle(){}},get innerHTML(){return this.html||''},set innerHTML(v){this.html=v;if(id==='body'){
  for(const key of dynamic)elements.delete(key);dynamic=[];
  for(const m of v.matchAll(/id="([^"]+)"/g)){elements.set(m[1],element(m[1]));dynamic.push(m[1]);}
  this.buttons=[...v.matchAll(/data-choice="([01])"/g)].map(m=>({...element('choice'+m[1]),dataset:{choice:m[1]}}));
@@ -16,7 +16,7 @@ let current={phase:'decision',stage:'practice',game:0,turn:1,mode:'bot',player_n
  time_to_public:0,deadline:20,server_time:0,durations:{decision:20,result:15,rest:120},game_summary:null};
 const context={console,window:{requestAnimationFrame:fn=>fn()},localStorage:storage(),sessionStorage:storage(),performance:{now:()=>clock},Date,
  setInterval(){},document:{hidden:false,getElementById:id=>elements.get(id)||null,
- querySelectorAll:selector=>selector.includes('data-choice')?[...(elements.get('body').buttons||[]),...(selector.includes('final-choice')&&elements.has('final-choice')?[elements.get('final-choice')]:[])]:[]},
+ querySelectorAll:selector=>selector==='#remaining,[data-countdown]'?[elements.get('remaining')]:selector.includes('data-choice')?[...(elements.get('body').buttons||[]),...(selector.includes('final-choice')&&elements.has('final-choice')?[elements.get('final-choice')]:[])]:[]},
  fetch:async(path,opts)=>{const data=opts.body?JSON.parse(opts.body):null;requests.push({path,data});
  if(path==='/api/tentative')current={...current,tentative_choice:data.choice};
  if(path==='/api/choice')current={...current,phase:'result',deadline:23,result:{executed_choice:data.choice,choice_source:'participant',
@@ -62,6 +62,7 @@ vm.createContext(context);vm.runInContext(script,context);
  current={...current,tentative_choice:1};context.input=current;vm.runInContext('acceptState(input)',context);
  assert.equal(scrollCalls,firstScroll,'provisional choice must not scroll away from the advice');
  current={...current,phase:'result',deadline:30};context.input=current;vm.runInContext('acceptState(input)',context);
- assert.equal(scrollCalls,firstScroll+1);assert(elements.get('remaining').textContent.includes('30秒'));
+ assert.equal(scrollCalls,firstScroll+1);assert(elements.get('remaining').innerHTML.includes('>30</b>'));
+ assert(elements.get('remaining').innerHTML.includes('結果確認の残り時間'));
  console.log('Support confirmation and single-click collection both advance through their own endpoints.');
 })().catch(e=>{console.error(e);process.exitCode=1});

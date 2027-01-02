@@ -40,6 +40,11 @@ def export(source,out):
     result=dict(version='rulebook-'+hashlib.sha256(Path(source).read_bytes()).hexdigest()[:12],
         criteria=[cells.get(f'A{r}') for r in range(7,15)],goals=[cells.get(f'A{r}') for r in range(20,26)],
         settings=settings,scenes=scenes)
+    if cells.get('A198'):
+        targets=[dict(value=cells.get(f'A{r}'),label=cells.get(f'B{r}','')) for r in range(198,206)]
+        if [t['value'] for t in targets]!=list(range(1000,2401,200)):
+            raise ValueError('資産目標は1000〜2400ptの200pt刻みにしてください。')
+        result['asset_targets']=targets
     if cells.get('A179')=='A' and cells.get('A180')=='B' and cells.get('A181')=='C':
         intensities={}
         for row in (179,180,181):

@@ -56,6 +56,16 @@ const state={study_id:'synthetic',phase:'setup_primary',game:1,main_turns:11,con
  assert.equal((modelAdvice.match(/<h4/g)||[]).length,1);assert(modelAdvice.includes('💡 過去の選び方からの参考情報'));
  assert(ui.panel({...revised,phase:'game_summary',criteria_editable:true,goal_editable:true}).includes('criteria-form'));
  const active={...revised,phase:'decision',criteria_editable:false,goal_editable:true};
+ const targetState={...active,support_settings:{...settings,goal:'到達資産',target:1800}};
+ const targetHtml=mount(targetState);
+ assert.equal(elements.get('goal-edit-target').value,'1800');
+ assert(targetHtml.includes('<select id="goal-edit-target"'));assert(!targetHtml.includes('<input id="goal-edit-target"'));
+ for(const n of [1000,1200,1400,1600,1800,2000,2200,2400])assert(targetHtml.includes(`value="${n}"`));
+ assert(targetHtml.includes('全て非投資の目安'));assert(targetHtml.includes('過去の４位の目安'));assert(targetHtml.includes('過去の１位の目安'));
+ elements.get('goal-edit-target').value='2200';await elements.get('goal-form').onsubmit({preventDefault(){}});
+ assert.equal(requests.findLast(r=>r.path==='/api/followup/goal').data.goal.target,2200);
+ const legacyTarget=mount({...targetState,support_settings:{...targetState.support_settings,target:1050}});
+ assert(legacyTarget.includes('現在の設定を維持'));assert.equal(elements.get('goal-edit-target').value,'1050');
  const live=mount(active);
  assert(live.includes('id="goal-form"'));assert(!live.includes('id="criteria-form"'));assert(live.includes('このゲーム中は変更できません'));
  elements.get('goal-edit-goal').value='１位';elements.get('goal-edit-goal').onchange();

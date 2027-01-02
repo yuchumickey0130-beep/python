@@ -92,7 +92,9 @@ class FocusedSupportTests(unittest.TestCase):
             rows=self.messages()
             self.assertEqual([r['id'] for r in rows],['RANK_BELOW'])
             self.assertIn('ターン1終了時',rows[0]['text']);self.assertIn('順位は8位',rows[0]['text'])
-            self.assertIn('65〜70ポイント',rows[0]['text'])
+            if goal=='上位４位':
+                self.assertIn('40〜45ポイント',rows[0]['text']);self.assertNotIn('首位',rows[0]['text'])
+            else:self.assertIn('65〜70ポイント',rows[0]['text'])
             for phrase in ('目標の範囲','非投資なら','投資成功なら','失敗なら'):self.assertNotIn(phrase,rows[0]['text'])
 
     def test_equal_published_wealth_is_reported_as_a_tie(self):
@@ -141,6 +143,29 @@ class FocusedSupportTests(unittest.TestCase):
         self.assertEqual(self.messages()[0]['id'],'RANK_REACHED')
         self.p.update(published=[500,510,520,530,540,550,560,570],published_turn=1)
         self.assertIn('まだ届いていません',self.messages()[0]['text'])
+
+    def test_fourth_place_margin_reports_above_below_and_exact_border(self):
+        self.s['support_settings'].update(goal='上位４位',main={'key':'なし'},secondary={'key':'なし'})
+        cases=[([600,500,510,520,530,540,550,560],'55〜60ポイント上回'),
+               ([500,510,520,530,540,550,560,570],'あと約40〜45ポイント'),
+               ([540,500,510,520,530,550,560,570],'ボーダーと同じ資産')]
+        for values,phrase in cases:
+            self.p.update(published=values,published_turn=1,wealth=999)
+            with self.subTest(values=values):
+                text=''.join(r['text'] for r in self.messages())
+                self.assertIn(phrase,text);self.assertIn('ターン1終了時',text);self.assertNotIn('首位',text)
+
+    def test_fourth_place_margin_uses_only_the_public_bin_not_hidden_exact_wealth(self):
+        self.s['support_settings'].update(goal='上位４位',main={'key':'なし'},secondary={'key':'なし'})
+        self.p.update(published=[500,531,541,551,561,571,581,591],published_turn=1)
+        first=self.messages()
+        self.p['published']=[500,531,541,551,564,571,581,591]
+        self.assertEqual(self.messages(),first)
+
+    def test_top_four_waits_for_its_own_border_not_the_leader(self):
+        self.s['support_settings'].update(goal='上位４位',main={'key':'なし'},secondary={'key':'なし'})
+        text=''.join(r['text'] for r in self.messages())
+        self.assertIn('上位４位のボーダー',text);self.assertNotIn('首位',text)
 
 
 if __name__=='__main__':unittest.main()

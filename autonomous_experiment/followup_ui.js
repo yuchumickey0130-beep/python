@@ -4,6 +4,7 @@ window.followupUI=(()=>{
   const phases=new Set(['setup_primary','setup_profile','game_setup','collection_setup','practice_ready','practice_finished','game_summary','followup_games_finished','paused']);
   const criteria=['なし','直前人数','直前成否','公開順位','公開首位差','公開からの経過','次の公開まで','投資履歴'];
   const goals=['固定しない','到達資産','１位','上位４位','最下位回避','最大罰金'];
+  const defaultTargets=Array.from({length:8},(_,i)=>({value:1000+200*i,label:{1600:'全て非投資の目安',1800:'過去の４位の目安',2200:'過去の１位の目安'}[1000+200*i]||''}));
   const options=(values,selected,labels={})=>values.map(v=>`<option value="${esc(v)}"${v===selected?' selected':''}>${esc(labels[v]||v)}</option>`).join('');
   const number=(id,value,min=0,max=100000)=>`<input id="${id}" type="number" min="${min}" max="${max}" value="${esc(value??'')}" style="width:100%;padding:8px;margin:6px 0 12px">`;
   const select=(id,values,value,labels={})=>{
@@ -45,12 +46,16 @@ window.followupUI=(()=>{
     return {key,action:$(prefix+'-action').value,threshold:Number($(prefix+'-threshold').value),operator:$(prefix+'-operator').value,
       result:$(prefix+'-result').value,trend:$(prefix+'-trend').value,method:$(prefix+'-method').value==='直近の連続回数'?'streak':'rate',length:Number($(prefix+'-length').value)};
   }
-  function goalFields(prefix,value,fineEnabled=true){
+  function goalFields(prefix,value,fineEnabled=true,assetTargets=null){
     const availableGoals=fineEnabled?goals:goals.filter(g=>g!=='最大罰金');
-    return `<label>今回の目標${select(prefix+'-goal',availableGoals,value.goal,{'最大罰金':'想定罰金を予算内に収めたい','到達資産':'目標の資産まで増やしたい','固定しない':'目標を固定しない','１位':'１位を目指したい','上位４位':'上位４位に入りたい','最下位回避':'最下位を避けたい'})}</label><div id="${prefix}-target-row"><label>到達したい資産（ポイント）${number(prefix+'-target',value.target||'')}</label></div><div id="${prefix}-budget-row"><label>想定罰金の予算額（円）${number(prefix+'-budget',value.goal==='最大罰金'?value.budget:'')}</label></div>`;
+    const targets=assetTargets?.length?assetTargets:defaultTargets,selected=String(value.target||'');
+    const values=['',...targets.map(t=>String(t.value))],labels={'':'目標の資産を選んでください'};
+    for(const t of targets)labels[String(t.value)]=Number(t.value).toLocaleString('ja-JP')+'pt'+(t.label?'（'+t.label+'）':'');
+    if(value.target>0&&!values.includes(selected)){values.push(selected);labels[selected]=Number(value.target).toLocaleString('ja-JP')+'pt（現在の設定を維持）';}
+    return `<label>今回の目標${select(prefix+'-goal',availableGoals,value.goal,{'最大罰金':'想定罰金を予算内に収めたい','到達資産':'目標の資産まで増やしたい','固定しない':'目標を固定しない','１位':'１位を目指したい','上位４位':'上位４位に入りたい','最下位回避':'最下位を避けたい'})}</label><div id="${prefix}-target-row"><label>到達したい資産（ポイント）${select(prefix+'-target',values,selected,labels)}</label><p class="caption">1,600ptは全て非投資の約1,569ptを丸めた目安です。過去の順位の目安は、順位を保証するものではありません。</p></div><div id="${prefix}-budget-row"><label>想定罰金の予算額（円）${number(prefix+'-budget',value.goal==='最大罰金'?value.budget:'')}</label></div>`;
   }
-  function settings(prefix,value,secondary=true,fineEnabled=true){
-    return goalFields(prefix,value,fineEnabled)+criterion(prefix+'-main',value.main)+(secondary?criterion(prefix+'-secondary',value.secondary):'');
+  function settings(prefix,value,secondary=true,fineEnabled=true,assetTargets=null){
+    return goalFields(prefix,value,fineEnabled,assetTargets)+criterion(prefix+'-main',value.main)+(secondary?criterion(prefix+'-secondary',value.secondary):'');
   }
   function bindGoal(prefix){
     const update=()=>{$(prefix+'-target-row').hidden=$(prefix+'-goal').value!=='到達資産';$(prefix+'-budget-row').hidden=$(prefix+'-goal').value!=='最大罰金';};
@@ -94,7 +99,7 @@ window.followupUI=(()=>{
     if(s.phase==='paused')return '<h3>途中の状態を保存しています</h3><p>ここから続けることも、閉じて別の日に再開することもできます。案内リンクと参加者IDはそのまま使えます。</p><button id="resume-followup" class="primary">続きから再開する</button>';
     if(s.phase==='collection_setup')return '<h3>支援なしのデータ収集</h3><form id="collection-start"><p><label><input type="checkbox" id="collection-understood">準備ができました</label></p><button id="collection-begin" class="primary" disabled>このゲームを始める</button></form>';
     if(s.phase==='setup_primary'||s.phase==='game_setup'){
-      const first=s.phase==='setup_primary';return (first?introduction(s,1):introduction(s,s.game))+(first&&s.support_revision?`<p>３ゲームで、情報の示し方が異なる３種類の支援モデルを試します。名前は体験順に${(s.support_guides||[]).map(g=>`「${esc(g.name)}」`).join('・')}です。目標・判断基準は引き継ぎます。</p>`:'')+`<hr><h3>${first?esc(s.support_intro?.INIT_MAIN||'最初に、ご自身の目標と主基準を選んでください'):'今回の目標・基準を確認してください'}</h3><p>目標と、選ぶときに重視したい基準は別に設定できます。基準を固定しないこともできます。</p><form id="followup-setup">${settings('setup',s.pending_support_settings||s.support_settings,!first,s.fine_enabled!==false)}<button class="primary" type="submit">${first?(s.support_revision?'次へ：副基準を選ぶ':'次へ：過去の傾向を確認する'):'この設定でゲームを始める'}</button></form>`;
+      const first=s.phase==='setup_primary';return (first?introduction(s,1):introduction(s,s.game))+(first&&s.support_revision?`<p>３ゲームで、情報の示し方が異なる３種類の支援モデルを試します。名前は体験順に${(s.support_guides||[]).map(g=>`「${esc(g.name)}」`).join('・')}です。目標・判断基準は引き継ぎます。</p>`:'')+`<hr><h3>${first?esc(s.support_intro?.INIT_MAIN||'最初に、ご自身の目標と主基準を選んでください'):'今回の目標・基準を確認してください'}</h3><p>目標と、選ぶときに重視したい基準は別に設定できます。基準を固定しないこともできます。</p><form id="followup-setup">${settings('setup',s.pending_support_settings||s.support_settings,!first,s.fine_enabled!==false,s.asset_targets)}<button class="primary" type="submit">${first?(s.support_revision?'次へ：副基準を選ぶ':'次へ：過去の傾向を確認する'):'この設定でゲームを始める'}</button></form>`;
     }
     if(s.phase==='setup_profile'&&s.support_revision){
       const recommended=!!s.secondary_recommendation?.factor;
@@ -134,7 +139,7 @@ window.followupUI=(()=>{
     const value=s.pending_support_settings||s.support_settings;
     const boundary=s.phase==='practice_finished'||s.phase==='game_setup'||(s.phase==='break'&&s.game<3);
     const invitation=boundary?`<p class="goal-invitation">${esc(s.support_intro?.GAME_GOAL||'いろいろな目標で支援を試せるよう、ゲームごとに目標を変えてみませんか？ 変更は任意です。同じ目標を続けても構いません。')}</p>`:'';
-    const goal=s.goal_editable?`<section class="goal-editor"><h4>目標はゲーム中も変更できます</h4>${invitation}<p class="caption">選び直したら「目標を保存する」を押してください。判断中は今回の支援から、結果表示中は次の判断から反映します。制限時間は延長されません。</p><form id="goal-form">${goalFields('goal-edit',s.support_settings,s.fine_enabled!==false)}<button type="submit">目標を保存する</button></form></section>`:'';
+    const goal=s.goal_editable?`<section class="goal-editor"><h4>目標はゲーム中も変更できます</h4>${invitation}<p class="caption">選び直したら「目標を保存する」を押してください。判断中は今回の支援から、結果表示中は次の判断から反映します。制限時間は延長されません。</p><form id="goal-form">${goalFields('goal-edit',s.support_settings,s.fine_enabled!==false,s.asset_targets)}<button type="submit">目標を保存する</button></form></section>`:'';
     const criteriaPanel=s.criteria_editable?`<details id="criteria-editor"><summary>主・副基準を変更する（練習の前後・ゲーム間のみ）</summary><p>下の文を変更して保存すると、次の判断から使います。変更せず、そのまま始めることもできます。</p><form id="criteria-form">${criterion('edit-main',value.main)}${criterion('edit-secondary',value.secondary)}<button type="submit">判断基準を保存する</button></form></details>`:'<p class="caption">主・副基準はこのゲーム中は変更できません。練習後・各ゲーム終了後の画面で変更できます。</p>';
     return goal+criteriaPanel+'<p id="settings-save-status" class="success" role="status" hidden></p>';
   }
